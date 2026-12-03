@@ -10,15 +10,15 @@
     <Rectangle id="line" color="0x20383D" translation="[100,102]" width="1080" height="2" />
     <Label id="header" text="" translation="[100,112]" width="640" height="32" color="0xB8C4C5" />
     <Label id="plname" text="" translation="[760,112]" width="420" height="32" color="0xF5C400" visible="false" horizAlign="right" />
-    <LabelList id="cats" translation="[100,120]" itemSize="[270,48]" numRows="10" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
-    <MarkupGrid id="grid" translation="[400,120]" itemComponentName="GridItem" itemSize="[128,208]" itemSpacing="[14,12]" numColumns="5" numRows="2" focusBitmapUri="pkg:/images/focus.9.png" visible="false" />
-    <LabelList id="chlist" translation="[390,160]" itemSize="[350,48]" numRows="9" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
-    <MarkupList id="guide" translation="[400,160]" itemComponentName="GuideItem" itemSize="[780,54]" numRows="8" focusBitmapUri="pkg:/images/focus.9.png" visible="false" />
+    <LabelList id="cats" vertFocusAnimationStyle="floatingFocus" translation="[100,120]" itemSize="[270,48]" numRows="10" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
+    <MarkupGrid id="grid" vertFocusAnimationStyle="floatingFocus" translation="[400,120]" itemComponentName="GridItem" itemSize="[128,208]" itemSpacing="[14,12]" numColumns="5" numRows="2" focusBitmapUri="pkg:/images/focus.9.png" visible="false" />
+    <LabelList id="chlist" vertFocusAnimationStyle="floatingFocus" translation="[390,160]" itemSize="[350,48]" numRows="9" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
+    <MarkupList id="guide" vertFocusAnimationStyle="floatingFocus" translation="[400,160]" itemComponentName="GuideItem" itemSize="[780,54]" numRows="8" focusBitmapUri="pkg:/images/focus.9.png" visible="false" />
     <Group id="lmodes" visible="false" />
     <Group id="sbtn" visible="false" />
-    <LabelList id="list" translation="[100,156]" itemSize="[1080,48]" numRows="9" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
-    <LabelList id="homelist" translation="[100,120]" itemSize="[1080,48]" numRows="9" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
-    <RowList id="homerow" translation="[100,112]" numRows="3" itemComponentName="PosterItem" itemSize="[1080,206]" itemSpacing="[0,6]" rowItemSize="[[232,130]]" rowItemSpacing="[[18,0]]" showRowLabel="[true]" rowLabelOffset="[[0,0]]" focusXOffset="[0]" rowLabelColor="0xFFFFFF" focusBitmapUri="pkg:/images/focus.9.png" visible="false" />
+    <LabelList id="list" vertFocusAnimationStyle="floatingFocus" translation="[100,156]" itemSize="[1080,48]" numRows="9" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
+    <LabelList id="homelist" vertFocusAnimationStyle="floatingFocus" translation="[100,120]" itemSize="[1080,48]" numRows="9" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
+    <RowList id="homerow" vertFocusAnimationStyle="floatingFocus" translation="[100,112]" numRows="3" itemComponentName="PosterItem" itemSize="[1080,206]" itemSpacing="[0,6]" rowItemSize="[[232,130]]" rowItemSpacing="[[18,0]]" showRowLabel="[true]" rowLabelOffset="[[0,0]]" focusXOffset="[0]" rowLabelColor="0xFFFFFF" focusBitmapUri="pkg:/images/focus.9.png" visible="false" />
     <Group id="pform" translation="[100,112]" visible="false" />
     <Group id="detail" translation="[100,120]" visible="false">
       <Poster id="dposter" loadDisplayMode="scaleToFit" translation="[0,0]" width="200" height="290" />
@@ -40,7 +40,7 @@
       <Group id="sdseasons" translation="[0,186]" />
       <RowList id="sdeps" translation="[0,246]" numRows="1" itemComponentName="EpisodeItem" itemSize="[1080,200]" rowItemSize="[[252,190]]" rowItemSpacing="[[16,0]]" showRowLabel="[false]" focusBitmapUri="pkg:/images/focus.9.png" />
     </Group>
-    <LabelList id="eps" translation="[400,120]" itemSize="[780,48]" numRows="9" visible="false" />
+    <LabelList id="eps" vertFocusAnimationStyle="floatingFocus" translation="[400,120]" itemSize="[780,48]" numRows="9" visible="false" />
     <Rectangle id="footbar" color="0x080D0F" translation="[0,624]" width="1280" height="96" />
     <Rectangle id="footline" color="0x20383D" translation="[100,624]" width="1080" height="2" />
     <Label id="epg" text="" translation="[400,572]" width="780" height="28" color="0xF5C400" />
@@ -66,7 +66,7 @@
       <Label id="phint" text="" translation="[60,682]" width="1160" height="26" color="0xB8C4C5" />
     </Group>
     <Rectangle id="trkbg" color="0x080D0FF0" translation="[860,90]" width="340" height="452" visible="false" />
-    <LabelList id="trk" translation="[870,100]" itemSize="[320,48]" numRows="9" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
+    <LabelList id="trk" vertFocusAnimationStyle="floatingFocus" translation="[870,100]" itemSize="[320,48]" numRows="9" focusBitmapUri="pkg:/images/focus.9.png" color="0xB8C4C5" focusedColor="0xFFFFFF" visible="false" />
     <Rectangle id="toastbg" color="0x000000C8" translation="[0,630]" width="1280" height="90" visible="false" />
     <Label id="toast" text="" translation="[60,652]" width="1160" height="44" color="0xF5C400" visible="false" />
   </children>
