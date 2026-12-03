@@ -145,12 +145,12 @@ sub init()
     m.tabNames = ["Home", "Live TV", "Movies", "Series", "Playlists", "Settings"]
     m.navX = []
     m.navW = []
-    nx0 = 124
+    nx0 = 148
     for i = 0 to 5
         nw0 = 58 + Len(m.tabNames[i]) * 11
         m.navX.push(nx0)
         m.navW.push(nw0)
-        nx0 = nx0 + nw0 + 28
+        nx0 = nx0 + nw0 + 24
     end for
     m.navLabels = []
     m.navIcons = []
@@ -512,9 +512,9 @@ sub setArea(area as string)
             m.homelist.setFocus(true)
         end if
     end if
-    hints = { search: "OK: search by name    Down: categories    Right: titles    Up: menu    Back: menu", modes: "Left/Right: switch view    Down: open    Up: menu    Back: menu", pbar: "Left/Right: choose    OK: open    Back: hide", nav: "Left/Right: browse    Down: open    Back: exit", cats: "OK: open    Right: titles    Up: menu    Back: menu", grid: "OK: open    *: favourite    Play/Pause: sort    Left or Back: categories", eps: "OK: play    Left or Back: details", detail: "OK: choose    Up/Down: move    *: favourite on/off    Back: return", sdbtn: "OK: choose    Left/Right: move    Down: seasons    *: favourite on/off    Back: return", sdseason: "Left/Right: season    Down: episodes    Up: buttons    Back: return", sdeps: "OK: play    *: mark watched    Left/Right: episodes    Up: seasons    Back: return", tracks: "OK: choose    Back: close", autonext: "Back: cancel auto-play", home: "OK: play or open    *: remove from row    Up: menu" }
+    hints = { search: "OK: type a name    Down: categories    Right: titles    Up: menu", modes: "Left/Right: switch view    Down: channels    Up: menu", pbar: "Left/Right: choose    OK: open    Back: hide", nav: "Left/Right: browse    Down: open    Back: exit", cats: "OK: open    Right: titles    Up: menu    Back: menu", grid: "OK: open    *: favourite    Play: sort    Replay: search", eps: "OK: play    Left or Back: details", detail: "OK: choose    Up/Down: move    *: favourite on/off    Back: return", sdbtn: "OK: choose    Left/Right: move    Down: seasons    *: favourite on/off    Back: return", sdseason: "Left/Right: season    Down: episodes    Up: buttons    Back: return", sdeps: "OK: play    *: mark watched    Left/Right: episodes    Up: seasons    Back: return", tracks: "OK: choose    Back: close", autonext: "Back: cancel auto-play", home: "OK: play or open    *: remove from row    Up: menu" }
     h = hints[area]
-    if area = "cats" and m.tab >= 0 and m.tab <= 2 then h = "OK: open    Right: titles    *: hide category    Up: menu    Back: menu"
+    if area = "cats" and m.tab >= 0 and m.tab <= 2 then h = "OK: open    Left or Replay: search    *: hide    Back: menu"
     if area = "grid" and m.tab = 4 then h = "OK: open    Left or Back: results"
     if area = "grid" and m.tab = 0 and m.liveMode = 1 then h = "OK: watch    *: favourite    Left or Back: categories    Up: views"
     if area = "grid" and m.tab = 0 and m.liveMode = 2 then h = "OK: full screen    *: favourite    Left or Back: categories    Up: views"
@@ -522,7 +522,7 @@ sub setArea(area as string)
     if area = "list" then
         h = "OK: select     Back: cancel"
         if m.mode = "settings" then h = "OK: open or change    Up: menu    Back: menu"
-        if m.mode = "sources" then h = "OK: refresh, edit or remove    *: remove    Up: menu    Back: menu"
+        if m.mode = "sources" then h = "OK: select    *: remove playlist    Up: menu    Back: menu"
     end if
     if h = invalid then h = ""
     m.hint.text = h
@@ -766,13 +766,7 @@ sub openTab(auto as boolean)
         m.cats.content = makeContent(["Loading..."])
         request(apiUrl(src, "&action=" + actions[m.tab]), "cats")
     end if
-    if not auto then
-        if m.tab = 0 then
-            setArea("modes")
-        else
-            setArea("cats")
-        end if
-    end if
+    if not auto then setArea("cats")
 end sub
 
 sub onCats(data as dynamic, r as object)
@@ -1802,6 +1796,7 @@ end sub
 sub startSearch(q as string)
     q = LCase(q.trim())
     if q = "" then return
+    m.catTimer.control = "stop"
     m.srch = { q: q, idx: 1, hits: [] }
     m.items = []
     m.grid.content = invalid
@@ -1816,6 +1811,12 @@ sub runSearchStep()
     if sr.idx >= m.catIds.count() or sr.hits.count() >= 60 then
         m.status.text = sr.hits.count().toStr() + " results for " + Left(sr.q, 16)
         m.srch = invalid
+        if sr.hits.count() > 0 then
+            if m.tab = 0 then buildLiveViews()
+            if m.area = "search" or m.area = "cats" or m.area = "modes" then setArea("grid")
+        else if m.area = "grid" then
+            setArea("search")
+        end if
         return
     end if
     src = activeSource()
@@ -2559,6 +2560,7 @@ function sourceRows() as object
         if ex = "" and src.refreshed <> invalid then ex = "   refreshed " + fmtStamp(src.refreshed)
         items.push(mark + src.name + "  (" + kind + ")" + ex)
     end for
+    if m.sources.count() > 0 then items.push("Refresh playlist now  (get the latest channels, movies and series)")
     items.push("+ Add playlist")
     return items
 end function
@@ -2772,10 +2774,12 @@ sub onListSelect()
     if m.mode = "settings" then
         settingsAction(i)
     else if m.mode = "sources" then
-        if i = m.sources.count() then
-            showAddType()
-        else
+        if i < m.sources.count() then
             openSourceMenu(i)
+        else if m.sources.count() > 0 and i = m.sources.count() then
+            doRefresh()
+        else
+            showAddType()
         end if
     end if
 end sub
@@ -3316,6 +3320,7 @@ sub showSettings(focus as boolean)
     if m.mode = "settings" and m.pane = "list" then idx = m.list.itemFocused
     if idx < 0 then idx = 0
     items = []
+    items.push("Refresh playlist now")
     items.push("Default sort:   " + sortNames[m.set.sort])
     items.push("Captions when playing:   " + capNames[m.set.caps])
     items.push("Show hidden categories again   (" + hiddenCount().toStr() + " hidden)")
@@ -3326,7 +3331,12 @@ sub showSettings(focus as boolean)
     m.list.jumpToItem = idx
 end sub
 
-sub settingsAction(i as integer)
+sub settingsAction(row as integer)
+    if row = 0 then
+        doRefresh()
+        return
+    end if
+    i = row - 1
     if i = 0 then
         m.set.sort = (m.set.sort + 1) mod 4
         saveExtras()
@@ -3347,7 +3357,7 @@ sub settingsAction(i as integer)
         hv = "No"
         if m.canHevc then hv = "Yes"
         d = CreateObject("roSGNode", "StandardMessageDialog")
-        d.title = "TVflow for Roku  1.2"
+        d.title = "TVflow for Roku  1.3"
         d.message = ["Device: " + m.model, "4K / HEVC playback: " + hv, "Long lists show up to " + m.maxItems.toStr() + " titles."]
         d.buttons = ["OK"]
         d.observeField("buttonSelected", "onAboutDialog")
@@ -3856,8 +3866,6 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 setArea("home")
             else if m.tab = 3 or m.tab = 4 then
                 setArea("list")
-            else if m.tab = 0 then
-                setArea("modes")
             else if m.catIds.count() > 0 then
                 setArea("cats")
             end if
@@ -3872,23 +3880,27 @@ function onKeyEvent(key as string, press as boolean) as boolean
         else if key = "right" then
             if rightNode().content <> invalid then setArea("grid")
         else if key = "up" or key = "back" then
-            if m.tab = 0 then
-                setArea("modes")
-            else
-                setArea("nav")
-            end if
+            setArea("nav")
         end if
         return true
     end if
     if a = "modes" then
-        if key = "left" and m.liveMode > 0 then
+        if key = "replay" then
+            openSearchKeyboard()
+        else if key = "left" and m.liveMode = 0 then
+            setArea("search")
+        else if key = "left" then
             setLiveMode(m.liveMode - 1)
         else if key = "right" and m.liveMode < 2 then
             setLiveMode(m.liveMode + 1)
         else if key = "up" or key = "back" then
             setArea("nav")
         else if key = "down" or key = "OK" then
-            setArea("search")
+            if rightNode().content <> invalid then
+                setArea("grid")
+            else
+                setArea("cats")
+            end if
         end if
         return true
     end if
@@ -3987,8 +3999,6 @@ function onKeyEvent(key as string, press as boolean) as boolean
             showSources()
         else if a = "grid" then
             setArea("cats")
-        else if a = "cats" and m.tab = 0 then
-            setArea("modes")
         else if a = "detail" then
             closeDetail()
         else if a = "eps" then
@@ -4001,7 +4011,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
     else if key = "options" and (a = "grid" or a = "home" or a = "list" or a = "detail" or a = "cats") then
         onOptionsKey()
         return true
-    else if key = "up" and a = "cats" and m.tab >= 0 and m.tab <= 2 then
+    else if key = "replay" and (a = "cats" or a = "grid") and m.tab >= 0 and m.tab <= 2 then
+        openSearchKeyboard()
+        return true
+    else if (key = "up" or key = "left") and a = "cats" and m.tab >= 0 and m.tab <= 2 then
         setArea("search")
         return true
     else if key = "up" and (a = "cats" or a = "list" or a = "home") then
