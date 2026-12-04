@@ -1,5 +1,20 @@
 # Changelog
 
+## TVflow 1.1.1
+
+### Faster, especially on Fire TV, Android TV and large playlists
+- Search is many times faster. Version 1.0.1 slowed it down when it started matching category names too.
+- Adding a favourite updates the heart and Home straight away instead of re-reading the whole playlist.
+- Watching a movie or episode no longer reloads the lists behind the player every 10 seconds.
+- Pages load when you open them, and large lists, counts and Home come up quicker.
+- Posters on screen load before ones you already scrolled past.
+
+### Changed
+- History lists the latest 50 channels, 50 movies and 50 episodes. Per playlist, TVflow keeps 50 channels, 200 movies (with resume position) and 1000 episodes (so watched marks stay) and drops older ones.
+
+### Fixed (TV)
+- A background error that could occur after closing a pop-up.
+
 ## TVflow 1.1.0
 
 ### Added (Android, Android TV, Fire TV)

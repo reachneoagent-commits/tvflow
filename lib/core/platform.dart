@@ -106,7 +106,8 @@ FocusScopeNode? tvPopupScope() {
   return null;
 }
 
-bool _isButton(FocusNode? n) => n != null && n is! FocusScopeNode && n.context != null && !_isContainer(n);
+// `mounted`: a remembered button may have left the screen since.
+bool _isButton(FocusNode? n) => n != null && n is! FocusScopeNode && (n.context?.mounted ?? false) && !_isContainer(n);
 
 bool _isClose(FocusNode n) => n.context?.findAncestorWidgetOfExactType<IconBtn>()?.icon == LucideIcons.x;
 

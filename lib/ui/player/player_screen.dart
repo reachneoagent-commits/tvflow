@@ -154,7 +154,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     fav = req.item.isFavorite;
     _saveTimer = Timer.periodic(
       const Duration(seconds: 10),
-      (_) => _saveProgress(),
+      (_) => _saveProgress(periodic: true),
     );
     _infoTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollInfo());
     if (adopted != null) {
@@ -459,13 +459,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // ---------------------------------------------------------------------------
   // Progress, segments, completion
 
-  Future<void> _saveProgress({bool final_ = false}) async {
+  Future<void> _saveProgress({bool final_ = false, bool periodic = false}) async {
     final r = req;
     if (r.kind != PlayKind.movie && r.kind != PlayKind.episode) return;
     if (position < const Duration(seconds: 5) ||
         _seekingStart && position < r.start)
       return;
-    await saveWatchProgress(state, r, position, duration);
+    await saveWatchProgress(state, r, position, duration, notify: !periodic);
   }
 
   void _checkSegments() {

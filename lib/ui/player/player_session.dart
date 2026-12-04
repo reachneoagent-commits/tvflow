@@ -9,7 +9,8 @@ import '../../state/app_state.dart';
 import 'play_request.dart';
 
 /// Saves where a movie/episode stopped (live channels are recorded when opened).
-Future<void> saveWatchProgress(AppState state, PlayRequest r, Duration position, Duration duration) async {
+Future<void> saveWatchProgress(AppState state, PlayRequest r, Duration position, Duration duration,
+    {bool notify = true}) async {
   if (r.kind != PlayKind.movie && r.kind != PlayKind.episode) return;
   if (position < const Duration(seconds: 5)) return;
   final e = r.episode;
@@ -23,7 +24,8 @@ Future<void> saveWatchProgress(AppState state, PlayRequest r, Duration position,
       season: e?.season,
       episode: e?.episode,
       positionMs: position.inMilliseconds,
-      durationMs: duration.inMilliseconds);
+      durationMs: duration.inMilliseconds,
+      notify: notify);
 }
 
 /// A playing stream that outlives the full-screen player (picture in picture).
@@ -49,7 +51,7 @@ class PlayerSession {
   /// Keeps recording progress while the player is minimized.
   void startSaving() {
     _save?.cancel();
-    _save = Timer.periodic(const Duration(seconds: 10), (_) => _saveNow());
+    _save = Timer.periodic(const Duration(seconds: 10), (_) => _saveNow(notify: false));
   }
 
   void stopSaving() {
@@ -57,7 +59,8 @@ class PlayerSession {
     _save = null;
   }
 
-  Future<void> _saveNow() => saveWatchProgress(state, req, player.state.position, player.state.duration);
+  Future<void> _saveNow({bool notify = true}) =>
+      saveWatchProgress(state, req, player.state.position, player.state.duration, notify: notify);
 
   /// Stops playback for good.
   Future<void> close() async {

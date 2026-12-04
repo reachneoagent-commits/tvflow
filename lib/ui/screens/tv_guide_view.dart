@@ -63,7 +63,7 @@ class _TvGuideViewState extends State<TvGuideView> {
     _tick = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
-    state.revision.addListener(_load);
+    state.revision.addListener(_onRevision);
     _load();
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToNow());
   }
@@ -85,7 +85,7 @@ class _TvGuideViewState extends State<TvGuideView> {
 
   @override
   void dispose() {
-    state.revision.removeListener(_load);
+    state.revision.removeListener(_onRevision);
     _tick?.cancel();
     hctl.dispose();
     super.dispose();
@@ -96,6 +96,17 @@ class _TvGuideViewState extends State<TvGuideView> {
     final x = DateTime.now().difference(from).inMinutes * ppm - 45 * ppm;
     hctl.animateTo(x.clamp(0, hctl.position.maxScrollExtent),
         duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  Future<void> _onRevision() async {
+    final what = state.lastChange;
+    if (what == 'watch' || what == 'prefs') return;
+    if (what == 'favorites' && !widget.query.favoritesOnly) {
+      await state.repo.markFavorites(widget.query.sourceId, channels);
+      if (mounted) setState(() {});
+      return;
+    }
+    await _load();
   }
 
   Future<void> _load() async {
