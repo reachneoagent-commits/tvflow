@@ -36,20 +36,32 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void initState() {
     super.initState();
-    state.revision.addListener(_rerun);
+    state.revision.addListener(_onRevision);
     WidgetsBinding.instance.addPostFrameCallback((_) => focus.requestFocus());
   }
 
   @override
   void dispose() {
-    state.revision.removeListener(_rerun);
+    state.revision.removeListener(_onRevision);
     _debounce?.cancel();
     ctl.dispose();
     focus.dispose();
     super.dispose();
   }
 
-  void _rerun() => _run(ctl.text);
+  Future<void> _onRevision() async {
+    switch (state.lastChange) {
+      case 'watch' || 'prefs' || 'category_order':
+        return;
+      case 'favorites':
+        final src = state.activeSource;
+        if (src == null) return;
+        await state.repo.markFavorites(src.id, results.values.expand((l) => l));
+        if (mounted) setState(() {});
+      default:
+        await _run(ctl.text);
+    }
+  }
 
   Future<void> _run(String text) async {
     final src = state.activeSource;
@@ -63,8 +75,13 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
     setState(() => searching = true);
-    final r = await state.repo.searchAll(src.id, text);
-    if (!mounted || gen != _gen) return;
+    final first = results.values.every((l) => l.isEmpty);
+    bool stale() => !mounted || gen != _gen;
+    // On a first search, channels show as soon as they are found, without waiting for movies and series.
+    final r = await state.repo.searchAll(src.id, text, cancelled: stale, onPartial: (soFar) {
+      if (first && !stale() && soFar.values.any((l) => l.isNotEmpty)) setState(() => results = soFar);
+    });
+    if (stale()) return;
     setState(() {
       // A new search starts from all languages; a refresh of the same one keeps the filter.
       if (!r.values.any((l) => l.any((i) => i.lang == lang))) lang = null;
@@ -87,7 +104,8 @@ class _SearchScreenState extends State<SearchScreen> {
           style: const TextStyle(fontSize: 17),
           onChanged: (v) {
             _debounce?.cancel();
-            _debounce = Timer(const Duration(milliseconds: 250), () => _run(v));
+            // Typing with a remote is slow: wait a little longer so half-typed words are not searched.
+            _debounce = Timer(Duration(milliseconds: isTv ? 450 : 250), () => _run(v));
           },
           decoration: InputDecoration(
             hintText: 'Channels, movies and series',

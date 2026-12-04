@@ -266,5 +266,18 @@ class AppDatabase extends _$AppDatabase {
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) => m.createAll(),
+        beforeOpen: (_) async {
+          for (final i in _speedIndexes) {
+            await customStatement(i);
+          }
+        },
       );
+
+  /// Added after 1.0: they let the lists, counts and language chips of a large playlist come
+  /// straight from an index. Created on open so existing installs get them too.
+  static const _speedIndexes = [
+    'CREATE INDEX IF NOT EXISTS idx_items_pos ON items (source_id, type, position)',
+    'CREATE INDEX IF NOT EXISTS idx_items_added ON items (source_id, type, added DESC, position)',
+    'CREATE INDEX IF NOT EXISTS idx_items_lang ON items (source_id, type, lang)',
+  ];
 }

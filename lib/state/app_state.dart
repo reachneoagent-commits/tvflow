@@ -136,6 +136,15 @@ class AppState extends ChangeNotifier {
 
   /// Bumped whenever user data or catalogue changes so screens re-query.
   final revision = ValueNotifier<int>(0);
+
+  /// What the latest [revision] bump was about: favorites, watch, groups, hidden,
+  /// category_order, prefs, sources, sync:remote or catalog. Screens reload only what it touches.
+  String lastChange = 'catalog';
+
+  void _bump(String what) {
+    lastChange = what;
+    revision.value++;
+  }
   final sync = ValueNotifier<SyncState>(SyncState());
 
   final _subs = <StreamSubscription>[];
@@ -171,7 +180,8 @@ class AppState extends ChangeNotifier {
         : MainTab.values.firstWhere((t) => t.name == s.str(P.startTab, 'live'),
             orElse: () => MainTab.live);
     s._subs.add(repo.userChanges.stream.listen(s._onUserChange));
-    s._subs.add(repo.catalogChanges.stream.listen((_) => s.revision.value++));
+    s._subs.add(repo.catalogChanges.stream.listen((_) => s._bump('catalog')));
+    unawaited(repo.tidyHistory());
     catalog.startScheduler();
     s._startSyncTimer();
     if (device.syncEnabled) unawaited(s.syncNow());
@@ -186,9 +196,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _onUserChange(String what) async {
-    await _reload();
-    revision.value++;
-    notifyListeners();
+    // Favourites and history touch neither settings nor playlists, so the app is not rebuilt.
+    final quiet = what == 'favorites' || what == 'watch';
+    if (!quiet) await _reload();
+    _bump(what);
+    if (!quiet) notifyListeners();
     if (what != 'sync:remote' && device.syncEnabled) {
       _syncDebounce?.cancel();
       _syncDebounce = Timer(const Duration(seconds: 8), syncNow);
@@ -239,7 +251,7 @@ class AppState extends ChangeNotifier {
   Future<void> selectSource(String id) async {
     activeSource = sources.firstWhere((s) => s.id == id);
     await device.set('activeSource', id);
-    revision.value++;
+    _bump('catalog');
     notifyListeners();
   }
 
@@ -257,7 +269,7 @@ class AppState extends ChangeNotifier {
     if (device.activeSource == id) await device.set('activeSource', null);
     await _reload();
     if (sources.isEmpty) tab = MainTab.home;
-    revision.value++;
+    _bump('catalog');
     notifyListeners();
   }
 

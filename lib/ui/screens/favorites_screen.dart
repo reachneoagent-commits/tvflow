@@ -26,14 +26,18 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   @override
   void initState() {
     super.initState();
-    state.revision.addListener(_load);
+    state.revision.addListener(_onRevision);
     _load();
   }
 
   @override
   void dispose() {
-    state.revision.removeListener(_load);
+    state.revision.removeListener(_onRevision);
     super.dispose();
+  }
+
+  void _onRevision() {
+    if (state.lastChange != 'watch' && state.lastChange != 'prefs') _load();
   }
 
   Future<void> _load() async {

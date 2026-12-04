@@ -29,23 +29,28 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void initState() {
     super.initState();
-    state.revision.addListener(_load);
+    state.revision.addListener(_onRevision);
     _load();
   }
 
   @override
   void dispose() {
-    state.revision.removeListener(_load);
+    state.revision.removeListener(_onRevision);
     super.dispose();
+  }
+
+  /// Most entries listed per kind (Channels, Movies, Series).
+  static const _shown = 50;
+
+  void _onRevision() {
+    if (const {'watch', 'catalog', 'sources', 'sync:remote'}.contains(state.lastChange)) _load();
   }
 
   Future<void> _load() async {
     final src = state.activeSource;
     if (src == null) return;
     final all = [
-      ...await state.repo.recent(src.id, 'live', limit: 200),
-      ...await state.repo.recent(src.id, 'movie', limit: 200),
-      ...await state.repo.recent(src.id, 'episode', limit: 400),
+      for (final type in const ['live', 'movie', 'episode']) ...await state.repo.recent(src.id, type, limit: _shown),
     ]..sort((a, b) => b.watchedAt.compareTo(a.watchedAt));
     if (mounted) setState(() => rows = all);
   }
@@ -111,7 +116,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   child: SizedBox(
                                       width: 72,
                                       height: 44,
-                                      child: NetImage(r.icon, fit: r.type == 'live' ? BoxFit.contain : BoxFit.cover)),
+                                      child: NetImage(r.icon, fit: r.type == 'live' ? BoxFit.contain : BoxFit.cover, cacheWidth: 144)),
                                 ),
                                 const SizedBox(width: 16),
                                 Expanded(

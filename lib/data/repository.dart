@@ -8,6 +8,7 @@ import '../core/hlc.dart';
 import '../core/text.dart';
 import 'database/schema.dart';
 import 'sources/models.dart';
+import 'sync/sync_engine.dart';
 
 /// Sort modes offered in the browse toolbar (mirrors the reference app).
 enum SortMode {
@@ -423,16 +424,29 @@ class Repository {
       'i.year, i.added, i.epg_id, i.tmdb_id, i.archive_days, i.ext, i.url, i.plot, '
       'i.extra, i.release_date';
 
+  /// Favourite ids as a list SQLite builds once, instead of a lookup per catalogue row.
+  static const _favIds = 'SELECT f.item_id FROM favorites f WHERE f.source_id = ? AND f.type = ? AND f.deleted = 0';
+
   String _favExpr() =>
       'EXISTS(SELECT 1 FROM favorites f WHERE f.source_id = i.source_id AND '
       'f.type = i.type AND f.item_id = i.id AND f.deleted = 0)';
 
-  String _notHidden() =>
-      'NOT EXISTS(SELECT 1 FROM hidden h WHERE h.source_id = i.source_id AND '
-      'h.type = i.type AND h.deleted = 0 AND ((h.kind = \'item\' AND h.ref_id = i.id) '
-      'OR (h.kind = \'category\' AND h.ref_id = i.category_id)))';
+  /// Filters out hidden items and categories. Empty when nothing is hidden, so counting and
+  /// sorting a large catalogue can be answered from an index alone.
+  Future<(List<String>, List<Variable>)> _notHidden(String sourceId, ContentType type) async {
+    final any = await db.customSelect(
+      'SELECT 1 FROM hidden WHERE source_id = ? AND type = ? AND deleted = 0 LIMIT 1',
+      variables: [Variable(sourceId), Variable(type.key)],
+    ).get();
+    if (any.isEmpty) return (const <String>[], const <Variable>[]);
+    const ids = 'SELECT h.ref_id FROM hidden h WHERE h.source_id = ? AND h.type = ? AND h.deleted = 0 AND h.kind =';
+    return (
+      ["i.id NOT IN ($ids 'item')", "i.category_id NOT IN ($ids 'category')"],
+      [for (var n = 0; n < 2; n++) ...[Variable(sourceId), Variable(type.key)]],
+    );
+  }
 
-  (String, List<Variable>) _where(BrowseQuery q) {
+  Future<(String, List<Variable>)> _where(BrowseQuery q) async {
     final parts = <String>['i.source_id = ?', 'i.type = ?'];
     final vars = <Variable>[Variable(q.sourceId), Variable(q.type.key)];
     final cat = q.categoryId;
@@ -446,10 +460,10 @@ class Repository {
     if (q.search.trim().isNotEmpty) {
       for (final word in normalize(q.search).split(' ').where((w) => w.isNotEmpty)) {
         if (q.searchCategories) {
+          // The inner list must not refer to the outer row, or it is rebuilt for every title.
           parts.add('(i.name_norm LIKE ? OR i.category_id IN (SELECT c.id FROM categories c '
-              'WHERE c.source_id = i.source_id AND c.type = i.type AND c.name LIKE ?))');
-          vars.add(Variable('%$word%'));
-          vars.add(Variable('%$word%'));
+              'WHERE c.source_id = ? AND c.type = ? AND c.name LIKE ?))');
+          vars.addAll([Variable('%$word%'), Variable(q.sourceId), Variable(q.type.key), Variable('%$word%')]);
         } else {
           parts.add('i.name_norm LIKE ?');
           vars.add(Variable('%$word%'));
@@ -460,17 +474,26 @@ class Repository {
       parts.add('i.lang = ?');
       vars.add(Variable(q.lang));
     }
-    if (q.favoritesOnly) parts.add(_favExpr());
+    if (q.favoritesOnly) {
+      parts.add('i.id IN ($_favIds)');
+      vars.addAll([Variable(q.sourceId), Variable(q.type.key)]);
+    }
     if (q.archiveOnly) parts.add('i.archive_days > 0');
     // Hidden items stay out of normal browsing but remain in their group.
-    if (cat == null || !cat.startsWith('group:')) parts.add(_notHidden());
+    if (cat == null || !cat.startsWith('group:')) {
+      final (hidden, hiddenVars) = await _notHidden(q.sourceId, q.type);
+      parts.addAll(hidden);
+      vars.addAll(hiddenVars);
+    }
     return (parts.join(' AND '), vars);
   }
 
   String _order(BrowseQuery q) {
     final sort = switch (q.sort) {
       SortMode.defaultOrder => 'i.position ASC',
-      SortMode.az => 'i.name_norm ASC',
+      // "+" keeps SQLite from walking the name index while searching: that jumps all over the
+      // file for every title, which is far slower than reading through once and sorting the hits.
+      SortMode.az => q.search.trim().isEmpty ? 'i.name_norm ASC' : '+i.name_norm ASC',
       SortMode.za => 'i.name_norm DESC',
       SortMode.addedNewest => 'i.added DESC',
       SortMode.addedOldest => 'i.added ASC',
@@ -490,7 +513,7 @@ class Repository {
   }
 
   Future<List<ItemView>> browse(BrowseQuery q, {int limit = 200, int offset = 0}) async {
-    final (where, vars) = _where(q);
+    final (where, vars) = await _where(q);
     final rows = await db.customSelect(
       'SELECT $_itemCols, ${_favExpr()} AS is_fav FROM items i WHERE $where '
       'ORDER BY ${_order(q)} LIMIT ? OFFSET ?',
@@ -501,7 +524,7 @@ class Repository {
   }
 
   Future<int> count(BrowseQuery q) async {
-    final (where, vars) = _where(q);
+    final (where, vars) = await _where(q);
     final r = await db
         .customSelect('SELECT COUNT(*) AS c FROM items i WHERE $where', variables: vars)
         .getSingle();
@@ -576,10 +599,11 @@ class Repository {
 
   /// Visible item counts per category, plus `group:<id>` counts for groups.
   Future<Map<String, int>> categoryCounts(String sourceId, ContentType type) async {
+    final (hidden, hiddenVars) = await _notHidden(sourceId, type);
     final rows = await db.customSelect(
       'SELECT i.category_id AS c, COUNT(*) AS n FROM items i '
-      'WHERE i.source_id = ? AND i.type = ? AND ${_notHidden()} GROUP BY i.category_id',
-      variables: [Variable(sourceId), Variable(type.key)],
+      'WHERE ${['i.source_id = ?', 'i.type = ?', ...hidden].join(' AND ')} GROUP BY i.category_id',
+      variables: [Variable(sourceId), Variable(type.key), ...hiddenVars],
       readsFrom: {db.items, db.hidden},
     ).get();
     final groups = await db.customSelect(
@@ -628,12 +652,16 @@ class Repository {
 
   /// Search across all types (Search tab).
   Future<Map<ContentType, List<ItemView>>> searchAll(String sourceId, String text,
-      {int perType = searchLimit}) async {
+      {int perType = searchLimit,
+      void Function(Map<ContentType, List<ItemView>> soFar)? onPartial,
+      bool Function()? cancelled}) async {
     final out = <ContentType, List<ItemView>>{};
     for (final t in ContentType.values) {
+      if (cancelled?.call() ?? false) break;
       out[t] = await browse(
           BrowseQuery(sourceId: sourceId, type: t, search: text, searchCategories: true, sort: SortMode.az),
           limit: perType);
+      onPartial?.call(Map.of(out));
     }
     return out;
   }
@@ -671,6 +699,14 @@ class Repository {
         ));
     _changed('favorites');
     return nowFav;
+  }
+
+  /// Updates the ♥ on titles already on screen, without loading them again.
+  Future<void> markFavorites(String sourceId, Iterable<ItemView> items) async {
+    final ids = {for (final t in ContentType.values) t: (await favoriteIds(sourceId, t)).toSet()};
+    for (final i in items) {
+      if (i.sourceId == sourceId) i.isFavorite = ids[i.type]!.contains(i.id);
+    }
   }
 
   Future<List<String>> favoriteIds(String sourceId, ContentType type) async {
@@ -841,6 +877,7 @@ class Repository {
     int? episode,
     int positionMs = 0,
     int durationMs = 0,
+    bool notify = true,
   }) async {
     // The last 5% counts as finished (credits).
     final finished = durationMs > 0 && positionMs >= durationMs * 0.95;
@@ -860,7 +897,46 @@ class Repository {
           hlc: stamp(),
           deleted: const Value(false),
         ));
+    // Saves made while playing stay quiet: nobody is looking, and reloading would stutter the video.
+    if (!notify) return;
+    await trimHistory(sourceId, type);
     _changed('watch');
+  }
+
+  /// How much history is kept per playlist. Movies and episodes keep more than channels because
+  /// their rows hold the resume position and the "watched" ticks.
+  static const historyKeep = {'live': 50, 'movie': 200, 'episode': 1000};
+
+  /// Drops the oldest entries beyond [historyKeep]. Marked as deleted so sync passes it on.
+  Future<void> trimHistory(String sourceId, String type) async {
+    final keep = historyKeep[type];
+    if (keep == null) return;
+    await db.customUpdate(
+      'UPDATE watch_state SET deleted = 1, hlc = ? WHERE source_id = ? AND type = ? AND item_id IN '
+      '(SELECT item_id FROM watch_state WHERE source_id = ? AND type = ? AND deleted = 0 '
+      'ORDER BY watched_at DESC LIMIT -1 OFFSET ?)',
+      variables: [
+        Variable(stamp()),
+        Variable(sourceId),
+        Variable(type),
+        Variable(sourceId),
+        Variable(type),
+        Variable(keep),
+      ],
+      updates: {db.watchState},
+    );
+  }
+
+  /// Once per launch: applies the history limit to what older versions piled up.
+  Future<void> tidyHistory() async {
+    for (final s in await sources()) {
+      for (final type in historyKeep.keys) {
+        await trimHistory(s.id, type);
+      }
+    }
+    final cutoff = DateTime.now().subtract(SyncEngine.tombstoneTtl).millisecondsSinceEpoch;
+    await db.customStatement(
+        'DELETE FROM watch_state WHERE deleted = 1 AND hlc < ?', [Hlc.format(cutoff, 0, '')]);
   }
 
   Future<WatchRow?> watch(String sourceId, String type, String itemId) =>

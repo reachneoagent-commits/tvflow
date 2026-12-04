@@ -1,5 +1,7 @@
 import 'phone_setup_screen.dart';
 import '../../core/platform.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -43,13 +45,42 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    state.revision.addListener(_load);
-    _load();
+    state.revision.addListener(_onRevision);
+  }
+
+  /// Home stays alive behind the other pages: it reloads when it is (or next becomes) visible.
+  bool _stale = true;
+
+  void _onRevision() {
+    if (state.lastChange == 'prefs' || state.lastChange == 'category_order') return;
+    _stale = true;
+    _catchUp();
+  }
+
+  void _catchUp() {
+    if (!_stale || AppScope.read(context).tab != MainTab.home) return;
+    _stale = false;
+    scheduleMicrotask(() {
+      if (mounted) _load();
+    });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final s = AppScope.of(context);
+    if (s.activeSource?.id != _sourceId) {
+      _sourceId = s.activeSource?.id;
+      _stale = true;
+    }
+    _catchUp();
+  }
+
+  String? _sourceId;
+
+  @override
   void dispose() {
-    state.revision.removeListener(_load);
+    state.revision.removeListener(_onRevision);
     super.dispose();
   }
 
@@ -76,7 +107,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (it != null) cont.add(_Resume(r, it));
     }
     Future<List<ItemView>> favs(ContentType t) async =>
-        (await repo.itemsByIds(src.id, t, await repo.favoriteIds(src.id, t))).take(_rowLimit).toList();
+        repo.itemsByIds(src.id, t, (await repo.favoriteIds(src.id, t)).take(_rowLimit).toList());
     final c = await favs(ContentType.live);
     final m = await favs(ContentType.movie);
     final s = await favs(ContentType.series);
@@ -235,7 +266,7 @@ class _ContinueCardState extends State<_ContinueCard> {
               width: w,
               height: w * 9 / 16,
               child: Stack(fit: StackFit.expand, children: [
-                ColoredBox(color: p.card, child: NetImage(r.watch.icon ?? r.item.icon, fit: BoxFit.cover)),
+                ColoredBox(color: p.card, child: NetImage(r.watch.icon ?? r.item.icon, fit: BoxFit.cover, cacheWidth: 520)),
                 Positioned(
                   left: 10,
                   bottom: 12,

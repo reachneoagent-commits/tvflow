@@ -66,7 +66,8 @@ class ImageDiskCache {
 
   void _release() {
     if (_waiting.isNotEmpty) {
-      _waiting.removeAt(0).complete();
+      // Newest first: after a fast scroll, what is on screen now comes before what flew past.
+      _waiting.removeLast().complete();
     } else {
       _active--;
     }
@@ -90,7 +91,7 @@ class ImageDiskCache {
         final r = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
         if (r.statusCode != 200 || r.bodyBytes.isEmpty) return null;
         final tmp = File('${file.path}.part');
-        await tmp.writeAsBytes(r.bodyBytes, flush: true);
+        await tmp.writeAsBytes(r.bodyBytes);
         await tmp.rename(file.path);
         return file;
       } finally {

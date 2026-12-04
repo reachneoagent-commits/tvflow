@@ -97,8 +97,47 @@ class _BrowseScreenState extends State<BrowseScreen> {
         );
         if (isLive) guide = state.flag(P.liveEpgGrid);
         searchCtl.clear();
-        _reloadAll();
+        items = [];
+        loading = true;
+        _stale.add('catalog');
       }
+    }
+    _catchUp();
+  }
+
+  /// Changes not yet loaded. The three browse pages stay alive behind each other, so a page
+  /// that is not showing waits until it is opened instead of re-reading the whole playlist.
+  final _stale = <String>{};
+
+  bool get _showing => state.tab.contentType == type;
+
+  void _catchUp() {
+    if (!_showing || _stale.isEmpty || q == null) return;
+    final what = Set.of(_stale);
+    _stale.clear();
+    // Not during build: loading starts with a setState.
+    scheduleMicrotask(() {
+      if (mounted) _apply(what);
+    });
+  }
+
+  Future<void> _apply(Set<String> what) async {
+    final query = q;
+    if (query == null) return;
+    const reshaping = {'catalog', 'sources', 'sync:remote', 'groups', 'hidden', 'category_order'};
+    if (what.any(reshaping.contains)) {
+      await _reloadAll(keepScroll: items.isNotEmpty);
+      return;
+    }
+    final favFirst = state.flag(P.favFirst(type));
+    final reorder = favFirst != query.favoritesFirst;
+    q = query.copyWith(favoritesFirst: favFirst);
+    if (what.contains('watch') || what.contains('prefs')) await _loadHeader();
+    if (reorder || (what.contains('favorites') && (query.favoritesOnly || favFirst))) {
+      await _load(reset: true, keepScroll: true);
+    } else if (what.contains('favorites')) {
+      await state.repo.markFavorites(query.sourceId, [...items, ...resumeItems, ...newest, ?selected]);
+      if (mounted) setState(() {});
     }
   }
 
@@ -151,8 +190,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   void _onRevision() {
     if (!mounted || q == null) return;
-    q = q!.copyWith(favoritesFirst: state.flag(P.favFirst(type)));
-    _reloadAll(keepScroll: true);
+    _stale.add(state.lastChange);
+    _catchUp();
   }
 
   Future<void> _reloadAll({bool keepScroll = false}) async {
@@ -168,6 +207,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       counts = n;
       chips = ch;
     });
+    await _loadNewest();
     await _loadHeader();
     await _load(reset: true, keepScroll: keepScroll);
   }
@@ -192,8 +232,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
       resumeItems = await repo.itemsByIds(query.sourceId, type, [for (final r in rows) r.itemId]);
       resumeRows = {for (final r in rows) r.itemId: r};
     }
-    if (!isLive) newest = await repo.newest(query.sourceId, type, limit: 24);
     if (mounted) setState(() {});
+  }
+
+  Future<void> _loadNewest() async {
+    if (!isLive) newest = await state.repo.newest(q!.sourceId, type, limit: 24);
   }
 
   Future<void> _load({bool reset = false, bool keepScroll = false}) async {
