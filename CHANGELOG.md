@@ -1,5 +1,14 @@
 # Changelog
 
+## TVflow 1.0.1
+
+### Fixed (Fire TV / Android TV)
+- Pop-ups (menus, dialogs, side panels in the player) open with an option already highlighted, keep the remote inside them, and return to where you were when closed.
+- Live TV Preview follows the highlighted channel.
+
+### Fixed (all platforms)
+- Search shows every match, not only the first 60 A-Z, with filters by type and language. It also matches category names.
+
 ## Unreleased: TV One lite for LG webOS — 2026-10-25
 
 ### Added

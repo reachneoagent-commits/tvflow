@@ -19,7 +19,9 @@ class ChannelCard extends StatelessWidget {
     this.selected = false,
     this.onDoubleTap,
     this.onPlay,
+    this.onFocusChange,
   });
+  final ValueChanged<bool>? onFocusChange;
   final ItemView item;
   final Programme? now;
   final bool selected;
@@ -38,6 +40,7 @@ class ChannelCard extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       onDoubleTap: onDoubleTap,
+      onFocusChange: onFocusChange,
       onSecondaryTapUp: (d) => onMenu(d.globalPosition),
       radius: 12,
       child: AnimatedContainer(

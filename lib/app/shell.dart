@@ -521,6 +521,7 @@ class _PlaylistMenuRow extends StatelessWidget {
             Expanded(
               child: Pressable(
                 onTap: onPick,
+                autofocus: isTv && active,
                 radius: 8,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),

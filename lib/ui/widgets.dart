@@ -892,6 +892,7 @@ Future<T?> pickOption<T>(
         for (final (v, label) in options)
           Pressable(
             onTap: () => Navigator.pop(c, v),
+            autofocus: isTv && v == current,
             radius: 0,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),

@@ -1128,7 +1128,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         right: 24 + _safe.right,
                         top: 74 + _safe.top,
                         bottom: 150 + _safe.bottom,
-                        child: _sidePanel(),
+                        child: TvPopup(key: ValueKey(panel), child: _sidePanel()),
                       ),
                   ],
                 ),

@@ -56,6 +56,7 @@ class PanelRow extends StatelessWidget {
     final p = context.pal;
     return Pressable(
       onTap: onTap,
+      autofocus: selected && isTv,
       radius: 10,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
@@ -374,6 +375,7 @@ class _ChannelsPanelState extends State<ChannelsPanel> {
                   final on = c.id == widget.currentId;
                   return Pressable(
                     onTap: () => widget.onPick(c),
+                    autofocus: on && isTv,
                     radius: 10,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -424,6 +426,24 @@ class EpisodesPanel extends StatefulWidget {
 class _EpisodesPanelState extends State<EpisodesPanel> {
   late int season = widget.episodes.where((e) => e.id == widget.currentId).firstOrNull?.season ??
       (widget.episodes.isEmpty ? 1 : widget.episodes.first.season);
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Start with the playing episode in view.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final eps = widget.episodes.where((e) => e.season == season).toList()..sort((a, b) => a.episode - b.episode);
+      final i = eps.indexWhere((e) => e.id == widget.currentId);
+      if (i > 2 && _scroll.hasClients) _scroll.jumpTo((i * 92.0 - 92).clamp(0, _scroll.position.maxScrollExtent));
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -467,6 +487,7 @@ class _EpisodesPanelState extends State<EpisodesPanel> {
       const SizedBox(height: 6),
       Expanded(
         child: ListView.builder(
+          controller: _scroll,
           padding: const EdgeInsets.fromLTRB(10, 4, 10, 14),
           itemCount: eps.length,
           itemBuilder: (_, i) {
@@ -476,6 +497,7 @@ class _EpisodesPanelState extends State<EpisodesPanel> {
             final mins = e.durationSecs == null ? null : (e.durationSecs! / 60).round();
             return Pressable(
               onTap: () => widget.onPick(e),
+              autofocus: on && isTv,
               radius: 12,
               child: Container(
                 margin: const EdgeInsets.only(bottom: 4),

@@ -73,6 +73,7 @@ class IptvApp extends StatelessWidget {
           title: 'TVflow',
           debugShowCheckedModeBanner: false,
           navigatorKey: navigatorKey,
+          navigatorObservers: [tvPopupObserver],
           theme: buildTheme(Brightness.dark),
           darkTheme: buildTheme(Brightness.dark),
           themeMode: ThemeMode.dark,

@@ -136,6 +136,7 @@ class BrowseQuery {
     required this.type,
     this.categoryId,
     this.search = '',
+    this.searchCategories = false,
     this.lang,
     this.favoritesOnly = false,
     this.favoritesFirst = false,
@@ -149,6 +150,9 @@ class BrowseQuery {
   /// null = All, `group:<id>` = custom group.
   final String? categoryId;
   final String search;
+
+  /// Also match words against the category name ("USA | NFL" holds channels not named NFL).
+  final bool searchCategories;
   final String? lang;
   final bool favoritesOnly;
   final bool favoritesFirst;
@@ -170,6 +174,7 @@ class BrowseQuery {
         categoryId:
             identical(categoryId, _keep) ? this.categoryId : categoryId as String?,
         search: search ?? this.search,
+        searchCategories: searchCategories,
         lang: identical(lang, _keep) ? this.lang : lang as String?,
         favoritesOnly: favoritesOnly ?? this.favoritesOnly,
         favoritesFirst: favoritesFirst ?? this.favoritesFirst,
@@ -440,8 +445,15 @@ class Repository {
     }
     if (q.search.trim().isNotEmpty) {
       for (final word in normalize(q.search).split(' ').where((w) => w.isNotEmpty)) {
-        parts.add('i.name_norm LIKE ?');
-        vars.add(Variable('%$word%'));
+        if (q.searchCategories) {
+          parts.add('(i.name_norm LIKE ? OR i.category_id IN (SELECT c.id FROM categories c '
+              'WHERE c.source_id = i.source_id AND c.type = i.type AND c.name LIKE ?))');
+          vars.add(Variable('%$word%'));
+          vars.add(Variable('%$word%'));
+        } else {
+          parts.add('i.name_norm LIKE ?');
+          vars.add(Variable('%$word%'));
+        }
       }
     }
     if (q.lang != null) {
@@ -611,13 +623,16 @@ class Repository {
     _changed('category_order');
   }
 
+  /// Most results the Search tab loads per type. The grid only builds what is on screen.
+  static const searchLimit = 5000;
+
   /// Search across all types (Search tab).
   Future<Map<ContentType, List<ItemView>>> searchAll(String sourceId, String text,
-      {int perType = 60}) async {
+      {int perType = searchLimit}) async {
     final out = <ContentType, List<ItemView>>{};
     for (final t in ContentType.values) {
       out[t] = await browse(
-          BrowseQuery(sourceId: sourceId, type: t, search: text, sort: SortMode.az),
+          BrowseQuery(sourceId: sourceId, type: t, search: text, searchCategories: true, sort: SortMode.az),
           limit: perType);
     }
     return out;
