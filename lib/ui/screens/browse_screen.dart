@@ -996,11 +996,18 @@ class _BrowseScreenState extends State<BrowseScreen> {
               final it = items[i];
               final sel = selected?.key == it.key;
               return ChannelCard(
-                key: sel ? selectedKey : ValueKey(it.key),
+                // On TV the key must not change with the selection, or the row loses the highlight.
+                key: sel && !isTv ? selectedKey : ValueKey(it.key),
                 item: it,
                 selected: sel,
                 now: it.epgId == null ? null : nowPlaying[it.epgId],
                 onTap: () => isTv ? _open(it) : _select(it),
+                // Preview on TV follows the highlighted channel.
+                onFocusChange: isTv && preview && !guide
+                    ? (f) {
+                        if (f && selected?.key != it.key) setState(() => selected = it);
+                      }
+                    : null,
                 onDoubleTap: () => _open(it),
                 onPlay: () => _open(it),
                 onFavorite: () => _toggleFav(it),

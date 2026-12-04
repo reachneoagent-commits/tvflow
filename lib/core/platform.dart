@@ -6,7 +6,9 @@ import 'package:window_manager/window_manager.dart';
 
 import '../state/app_state.dart';
 import '../ui/theme.dart' show PaletteX;
-import '../ui/widgets.dart' show Pressable;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../ui/widgets.dart' show IconBtn, Pressable;
 
 /// True on macOS, Windows and Linux, where TVflow has its own window.
 final bool isDesktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
@@ -90,8 +92,144 @@ class WindowDragArea extends StatelessWidget {
 /// Where focus last was, so a redraw that drops focus can put it back close by.
 Rect? _lastFocusRect;
 
+// ---- Pop-ups: dialogs, drop-down menus, bottom sheets and the player's side panels ----
+
+/// Open pop-ups, oldest first. Each gives its focus scope, or null while something covers it.
+final List<FocusScopeNode? Function()> _tvPopups = [];
+
+/// The focus scope of the pop-up on top, if one is showing. The remote stays inside it.
+FocusScopeNode? tvPopupScope() {
+  for (final p in _tvPopups.reversed) {
+    final s = p();
+    if (s != null) return s;
+  }
+  return null;
+}
+
+bool _isButton(FocusNode? n) => n != null && n is! FocusScopeNode && n.context != null && !_isContainer(n);
+
+bool _isClose(FocusNode n) => n.context?.findAncestorWidgetOfExactType<IconBtn>()?.icon == LucideIcons.x;
+
+/// Puts the highlight inside a pop-up: keeps what is already selected there (an autofocused
+/// choice), else takes the first option. A close "X" is used only when [orClose] and nothing else exists.
+bool _enterPopup(FocusScopeNode scope, {bool orClose = true}) {
+  var target = FocusManager.instance.primaryFocus;
+  if (!_isButton(target) || !target!.ancestors.contains(scope)) {
+    final kept = scope.focusedChild;
+    target = _isButton(kept) && kept!.canRequestFocus ? kept : null;
+    if (target == null) {
+      var bestScore = double.infinity;
+      for (final n in scope.traversalDescendants) {
+        if (!_isButton(n) || !n.canRequestFocus) continue;
+        if (!orClose && _isClose(n)) continue;
+        final score = (_isClose(n) ? 1e12 : 0) + n.rect.top * 10000 + n.rect.left;
+        if (score < bestScore) {
+          bestScore = score;
+          target = n;
+        }
+      }
+    }
+    if (target == null) return false;
+    target.requestFocus();
+  }
+  Scrollable.ensureVisible(target.context!, alignment: 0.5);
+  return true;
+}
+
+/// Selects something in a pop-up that has just opened, waiting a little for its content to load.
+Future<void> _settlePopup(FocusScopeNode? Function() popup, Duration first) async {
+  await Future<void>.delayed(first);
+  for (var i = 0; i < 6; i++) {
+    final s = popup();
+    if (s != null && tvPopupScope() == s && _enterPopup(s, orClose: i == 5)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+  }
+}
+
+/// Goes back to the button a pop-up was opened from, unless something else already has the highlight.
+void _returnFocus(FocusNode? to) {
+  Future<void>.delayed(const Duration(milliseconds: 60), () {
+    if (!_isButton(to) || !to!.canRequestFocus || tvPopupScope() != null) return;
+    if (!_isButton(FocusManager.instance.primaryFocus)) to.requestFocus();
+  });
+}
+
+/// Handles every pop-up that is a route (showDialog, showMenu, PopupMenuButton, bottom sheets).
+class TvPopupObserver extends NavigatorObserver {
+  final _open = <Route<dynamic>, ({FocusScopeNode? Function() scope, FocusNode? from})>{};
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (!isTv || route is! PopupRoute) return;
+    FocusScopeNode? scope() {
+      final c = route.subtreeContext;
+      return route.isCurrent && c != null && c.mounted ? FocusScope.of(c) : null;
+    }
+
+    final p = FocusManager.instance.primaryFocus;
+    _open[route] = (scope: scope, from: _isButton(p) ? p : null);
+    _tvPopups.add(scope);
+    _settlePopup(scope, route.transitionDuration + const Duration(milliseconds: 60));
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _closed(route);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _closed(route);
+
+  void _closed(Route<dynamic> route) {
+    final e = _open.remove(route);
+    if (e == null) return;
+    _tvPopups.remove(e.scope);
+    _returnFocus(e.from);
+  }
+}
+
+final tvPopupObserver = TvPopupObserver();
+
+/// The same behaviour for pop-ups drawn on top of a page without a route (the player's side panels).
+class TvPopup extends StatefulWidget {
+  const TvPopup({super.key, required this.child});
+  final Widget child;
+  @override
+  State<TvPopup> createState() => _TvPopupState();
+}
+
+class _TvPopupState extends State<TvPopup> {
+  final _scope = FocusScopeNode(debugLabel: 'tv-popup');
+  FocusNode? _from;
+
+  FocusScopeNode? _current() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) ? _scope : null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!isTv) return;
+    final p = FocusManager.instance.primaryFocus;
+    if (_isButton(p)) _from = p;
+    _tvPopups.add(_current);
+    _settlePopup(_current, const Duration(milliseconds: 200));
+  }
+
+  @override
+  void dispose() {
+    if (isTv) {
+      _tvPopups.remove(_current);
+      _returnFocus(_from);
+    }
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => isTv ? FocusScope(node: _scope, child: widget.child) : widget.child;
+}
+
 /// Moves focus onto a button: the one nearest where focus was before, else the first on-screen.
 bool tvEnterFocus() {
+  final popup = tvPopupScope();
+  if (popup != null) return _enterPopup(popup);
   final primary = FocusManager.instance.primaryFocus;
   final scope = primary?.nearestScope ?? FocusManager.instance.rootScope;
   FocusNode? best;
@@ -128,6 +266,9 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
   cur ??= FocusManager.instance.primaryFocus;
   // Focus was dropped (the page redrew): carry on from where it was, in the direction pressed.
   final lost = cur == null || cur is FocusScopeNode || _isContainer(cur);
+  // With a pop-up open, never move around the page behind it.
+  final popup = tvPopupScope();
+  if (popup != null && (lost || !cur.ancestors.contains(popup))) return _enterPopup(popup);
   if (lost && from == null) return tvEnterFocus();
   final scope = (lost ? FocusManager.instance.rootScope : cur.nearestScope) ?? FocusManager.instance.rootScope;
   final c = lost ? from! : cur.rect;
@@ -253,6 +394,10 @@ class _TvFocusEntryState extends State<TvFocusEntry> {
         final p = FocusManager.instance.primaryFocus;
         final dir = _dirs[e.logicalKey];
         final container = p == null || p is FocusScopeNode || _isContainer(p);
+        // Holding OK must not also press the first option of the pop-up it just opened.
+        if (e is KeyRepeatEvent && (e.logicalKey == LogicalKeyboardKey.select || e.logicalKey == LogicalKeyboardKey.enter)) {
+          return KeyEventResult.handled;
+        }
         if (dir != null) {
           // Left/right move the cursor inside a text field that is being edited.
           final editing = p?.context?.widget is EditableText;

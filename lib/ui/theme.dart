@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/platform.dart' show isTv;
+
 /// Semantic colours: the TVflow design tokens.
 @immutable
 class Palette extends ThemeExtension<Palette> {
@@ -261,7 +263,20 @@ ThemeData buildTheme(Brightness b) {
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14, fontFamily: Fonts.ui)),
     ),
   );
-  return base.copyWith(
+  final themed = base.copyWith(
     textTheme: base.textTheme.apply(bodyColor: p.ink, displayColor: p.ink),
+  );
+  if (!isTv) return themed;
+  // Seen from the sofa: menu rows, checkboxes and dialog buttons need a highlight as clear as the rest.
+  final ring = WidgetStateProperty.resolveWith<BorderSide?>(
+      (s) => s.contains(WidgetState.focused) ? BorderSide(color: p.accent, width: 3) : null);
+  final fill = p.accent.withValues(alpha: 0.28);
+  return themed.copyWith(
+    focusColor: fill,
+    textButtonTheme: TextButtonThemeData(
+        style: themed.textButtonTheme.style!.copyWith(side: ring, overlayColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.focused) ? fill : null))),
+    filledButtonTheme: FilledButtonThemeData(style: ButtonStyle(side: ring)),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: ButtonStyle(side: ring)),
+    iconButtonTheme: IconButtonThemeData(style: ButtonStyle(side: ring)),
   );
 }

@@ -27,6 +27,10 @@ class _SearchScreenState extends State<SearchScreen> {
   Map<ContentType, List<ItemView>> results = {};
   bool searching = false;
   int _gen = 0;
+
+  /// Chosen filters; null = the first type with results, and every language.
+  ContentType? kind;
+  String? lang;
   late final AppState state = AppScope.read(context);
 
   @override
@@ -59,9 +63,11 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
     setState(() => searching = true);
-    final r = await state.repo.searchAll(src.id, text, perType: 60);
+    final r = await state.repo.searchAll(src.id, text);
     if (!mounted || gen != _gen) return;
     setState(() {
+      // A new search starts from all languages; a refresh of the same one keeps the filter.
+      if (!r.values.any((l) => l.any((i) => i.lang == lang))) lang = null;
       results = r;
       searching = false;
     });
@@ -111,60 +117,89 @@ class _SearchScreenState extends State<SearchScreen> {
                 icon: LucideIcons.search, title: 'Search everything', message: 'Type at least two letters of a channel, movie or series.')
             : total == 0 && !searching
                 ? EmptyState(icon: LucideIcons.search, title: 'No results for "${ctl.text.trim()}"')
-                : LayoutBuilder(builder: (context, c) {
-                    const cardW = 150.0;
-                    final chCols = ((c.maxWidth - context.gutter * 2) / 360).floor().clamp(1, 5);
-                    return ListView(padding: EdgeInsets.fromLTRB(context.gutter, 0, context.gutter, 40), children: [
-                      for (final t in [ContentType.live, ContentType.movie, ContentType.series])
-                        if ((results[t] ?? const []).isNotEmpty) ...[
-                          ShelfTitle(
-                            t == ContentType.live ? 'Channels' : t.label,
-                            padding: const EdgeInsets.only(top: 14, bottom: 10),
-                            trailing: Text('${results[t]!.length}${results[t]!.length == 60 ? '+' : ''}',
-                                style: TextStyle(fontSize: 12, color: p.ink3)),
-                          ),
-                          if (t == ContentType.live)
-                            Wrap(spacing: 8, runSpacing: 4, children: [
-                              for (final it in results[t]!)
-                                SizedBox(
-                                  width: (c.maxWidth - context.gutter * 2 - 8 * (chCols - 1)) / chCols,
-                                  height: 64,
-                                  child: ChannelCard(
-                                    item: it,
-                                    onTap: () => openItem(context, it, channels: results[t]),
-                                    onFavorite: () => state.repo.toggleFavorite(it.sourceId, it.type, it.id),
-                                    onMenu: (pos) => showItemMenu(context, it, pos,
-                                        onOpen: () => openItem(context, it), onGuide: () => openGuide(context, it)),
-                                  ),
-                                ),
-                            ])
-                          else
-                            SizedBox(
-                              height: cardW * 1.5 + PosterCard.captionHeight + 16,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                clipBehavior: Clip.none,
-                                padding: const EdgeInsets.only(top: 6, bottom: 10),
-                                itemCount: results[t]!.length,
-                                separatorBuilder: (_, _) => const SizedBox(width: 18),
-                                itemBuilder: (_, i) {
-                                  final it = results[t]![i];
-                                  return SizedBox(
-                                    width: cardW,
-                                    child: PosterCard(
-                                      item: it,
-                                      onTap: () => openItem(context, it),
-                                      onFavorite: () => state.repo.toggleFavorite(it.sourceId, it.type, it.id),
-                                      onMenu: (pos) => showItemMenu(context, it, pos,
-                                          onOpen: () => openItem(context, it), openLabel: 'Show details'),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                        ],
-                    ]);
-                  }),
+                : _results(context),
+      ),
+    ]);
+  }
+
+  static const _types = [ContentType.live, ContentType.movie, ContentType.series];
+
+  Widget _chip(String label, bool on, VoidCallback onTap) =>
+      Padding(padding: const EdgeInsets.only(right: 8), child: OutlineBox(selected: on, onTap: onTap, child: Text(label)));
+
+  Widget _chipRow(List<Widget> chips) => SizedBox(
+        height: 48,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(context.gutter, 4, context.gutter, 8),
+          children: chips,
+        ),
+      );
+
+  /// Every match, one type at a time, with a language filter: long result lists stay reachable.
+  Widget _results(BuildContext context) {
+    final found = [for (final t in _types) if ((results[t] ?? const []).isNotEmpty) t];
+    if (found.isEmpty) return const SizedBox.shrink();
+    final type = found.contains(kind) ? kind! : found.first;
+    final all = results[type]!;
+    final langs = <String, int>{};
+    for (final i in all) {
+      final l = i.lang;
+      if (l != null && l.isNotEmpty) langs[l] = (langs[l] ?? 0) + 1;
+    }
+    final codes = langs.keys.toList()..sort();
+    final picked = langs.containsKey(lang) ? lang : null;
+    final list = picked == null ? all : all.where((i) => i.lang == picked).toList();
+    String count(int n) => n >= Repository.searchLimit ? '$n+' : '$n';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _chipRow([
+        for (final t in found)
+          _chip('${t == ContentType.live ? 'Channels' : t.label}  ${count(results[t]!.length)}', t == type,
+              () => setState(() => kind = t)),
+      ]),
+      if (codes.isNotEmpty)
+        _chipRow([
+          _chip('All languages', picked == null, () => setState(() => lang = null)),
+          for (final c in codes) _chip('$c  ${langs[c]}', picked == c, () => setState(() => lang = c)),
+        ]),
+      Expanded(
+        child: LayoutBuilder(builder: (context, c) {
+          final width = c.maxWidth - context.gutter * 2;
+          final live = type == ContentType.live;
+          final cols = live ? (width / 360).floor().clamp(1, 5) : (width / 168).floor().clamp(2, 12);
+          final cellW = (width - (live ? 8 : 18) * (cols - 1)) / cols;
+          return GridView.builder(
+            key: ValueKey('$type $picked ${ctl.text}'),
+            padding: EdgeInsets.fromLTRB(context.gutter, 6, context.gutter, 40),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: cols,
+              crossAxisSpacing: live ? 8 : 18,
+              mainAxisSpacing: live ? 4 : 14,
+              mainAxisExtent: live ? 64 : cellW * 1.5 + PosterCard.captionHeight + 6,
+            ),
+            itemCount: list.length,
+            itemBuilder: (_, i) {
+              final it = list[i];
+              void favorite() => state.repo.toggleFavorite(it.sourceId, it.type, it.id);
+              if (live) {
+                return ChannelCard(
+                  item: it,
+                  onTap: () => openItem(context, it, channels: list),
+                  onFavorite: favorite,
+                  onMenu: (pos) => showItemMenu(context, it, pos,
+                      onOpen: () => openItem(context, it), onGuide: () => openGuide(context, it)),
+                );
+              }
+              return PosterCard(
+                item: it,
+                onTap: () => openItem(context, it),
+                onFavorite: favorite,
+                onMenu: (pos) => showItemMenu(context, it, pos,
+                    onOpen: () => openItem(context, it), openLabel: 'Show details'),
+              );
+            },
+          );
+        }),
       ),
     ]);
   }
