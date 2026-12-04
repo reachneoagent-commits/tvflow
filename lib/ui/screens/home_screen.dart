@@ -327,8 +327,8 @@ class _Illustrated extends StatelessWidget {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const _Skeleton(),
-          const SizedBox(height: 30),
+          // A TV screen is too short for the picture: it would push the buttons out of sight.
+          if (!isTv) ...[const _Skeleton(), const SizedBox(height: 30)],
           Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
           const SizedBox(height: 10),
           ConstrainedBox(

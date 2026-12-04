@@ -163,7 +163,10 @@ class Pressable extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.menuLabel = 'Favourites, groups & more',
+    this.ringColor,
   });
+  /// Focus ring colour, for items whose own background is the accent.
+  final Color? ringColor;
   final bool autofocus;
 
   /// What the remote's Menu button does here, shown in the TV hint bar.
@@ -236,7 +239,7 @@ class _PressableState extends State<Pressable> {
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(widget.radius),
-            border: _focused ? Border.all(color: context.pal.accent, width: 3) : null,
+            border: _focused ? Border.all(color: widget.ringColor ?? context.pal.accent, width: 3) : null,
           ),
           child: DecoratedBox(
             decoration: BoxDecoration(
@@ -346,6 +349,7 @@ class PrimaryButton extends StatelessWidget {
       opacity: enabled || busy ? 1 : 0.4,
       child: Pressable(
         onTap: enabled ? onPressed : null,
+        ringColor: isTv && !danger ? p.ink : null,
         autofocus: autofocus && isTv,
         focusNode: focusNode,
         radius: height / 2,

@@ -275,7 +275,11 @@ ThemeData buildTheme(Brightness b) {
     focusColor: fill,
     textButtonTheme: TextButtonThemeData(
         style: themed.textButtonTheme.style!.copyWith(side: ring, overlayColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.focused) ? fill : null))),
-    filledButtonTheme: FilledButtonThemeData(style: ButtonStyle(side: ring)),
+    // The filled button is already the accent colour, so its ring is the text colour.
+    filledButtonTheme: FilledButtonThemeData(
+        style: ButtonStyle(
+            side: WidgetStateProperty.resolveWith<BorderSide?>(
+                (s) => s.contains(WidgetState.focused) ? BorderSide(color: p.ink, width: 3) : null))),
     outlinedButtonTheme: OutlinedButtonThemeData(style: ButtonStyle(side: ring)),
     iconButtonTheme: IconButtonThemeData(style: ButtonStyle(side: ring)),
   );
