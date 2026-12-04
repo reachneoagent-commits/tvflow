@@ -17,6 +17,7 @@ import '../../widgets.dart';
 import '../../refresh_button.dart';
 import '../../account_info.dart';
 import '../category_manager.dart';
+import '../region_picker.dart';
 import 'sync_settings.dart';
 
 enum _Section { sources, appearance, sync, customization, content, player, subtitles, metadata, about }
@@ -70,18 +71,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Container(
             width: 240,
             margin: const EdgeInsets.fromLTRB(20, 0, 0, 24),
-            child: ListView(children: [
-              for (final s in _Section.values)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 2),
-                  child: SidebarItem(
-                    icon: s.meta.$2,
-                    label: s.meta.$1,
-                    active: s == section,
-                    onTap: () => setState(() => section = s),
+            child: TvSideScope(
+              child: ListView(children: [
+                for (final s in _Section.values)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: SidebarItem(
+                      icon: s.meta.$2,
+                      label: s.meta.$1,
+                      active: s == section,
+                      onTap: () => setState(() => section = s),
+                    ),
                   ),
-                ),
-            ]),
+              ]),
+            ),
           ),
           Expanded(
             child: Container(
@@ -347,8 +350,9 @@ class _SourceSettingsPageState extends State<_SourceSettingsPage> {
                       subtitle: s.epgUrl ?? 'From the provider (XMLTV link in the playlist / Xtream xmltv.php)',
                       onTap: () async {
                         final v = await promptText(context,
-                            title: 'XMLTV guide URL', initial: s.epgUrl, label: 'URL (empty = provider default)');
-                        if (v == null) {
+                            title: 'XMLTV guide URL', initial: s.epgUrl, label: 'URL (empty = provider default)', allowEmpty: true);
+                        if (v == null) return;
+                        if (v.isEmpty) {
                           await state.repo.updateSourceSettings(s.id, clearEpgUrl: true);
                         } else {
                           await state.repo.updateSourceSettings(s.id, epgUrl: v);
@@ -527,8 +531,21 @@ class _ContentPane extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
         child: Text('For "${src.name}"', style: TextStyle(color: context.pal.ink2)),
       ),
+      PaneSection('Show only what you watch', children: [
+        SettingsRow(
+          icon: LucideIcons.languages,
+          title: 'Languages & countries',
+          subtitle: 'Choose several at once, for Live TV, Movies and Series together',
+          onTap: () => showRegionPicker(context, src.id, ContentType.values),
+        ),
+      ]),
       for (final t in ContentType.values)
         PaneSection(t == ContentType.live ? 'Live TV' : t.label, children: [
+          SettingsRow(
+            icon: LucideIcons.languages,
+            title: 'Languages & countries',
+            onTap: () => showRegionPicker(context, src.id, [t]),
+          ),
           SettingsRow(
             icon: LucideIcons.listOrdered,
             title: 'Categories & groups',
@@ -587,6 +604,11 @@ class _FavoritesOrderDialogState extends State<FavoritesOrderDialog> {
     }();
   }
 
+  Future<void> _move(int a, int b) async {
+    setState(() => items!.insert(b, items!.removeAt(a)));
+    await state.repo.reorderFavorites(widget.sourceId, widget.type, [for (final i in items!) i.id]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -601,15 +623,14 @@ class _FavoritesOrderDialogState extends State<FavoritesOrderDialog> {
                 ? const EmptyState(icon: LucideIcons.heart, title: 'No favourites yet')
                 : ReorderableListView.builder(
                     itemCount: items!.length,
-                    onReorderItem: (a, b) async {
-                      setState(() => items!.insert(b, items!.removeAt(a)));
-                      await state.repo.reorderFavorites(widget.sourceId, widget.type, [for (final i in items!) i.id]);
-                    },
+                    onReorderItem: _move,
+                    buildDefaultDragHandles: !isTv,
                     itemBuilder: (_, i) => ListTile(
                       key: ValueKey(items![i].id),
                       dense: true,
                       leading: SizedBox(width: 44, height: 30, child: NetImage(items![i].icon, fit: BoxFit.contain)),
                       title: Text(items![i].name, style: TextStyle(color: p.ink)),
+                      trailing: isTv ? MoveButtons(index: i, count: items!.length, onMove: _move) : null,
                     ),
                   ),
       ),

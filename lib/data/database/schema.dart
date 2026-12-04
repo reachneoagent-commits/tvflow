@@ -252,9 +252,12 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   factory AppDatabase.file(File file) => AppDatabase(
-        NativeDatabase.createInBackground(file, setup: (db) {
+        // Reader isolates: with WAL, lists keep loading from the last saved state while a
+        // playlist update is being written.
+        NativeDatabase.createInBackground(file, readPool: 2, setup: (db) {
           db.execute('PRAGMA journal_mode=WAL;');
           db.execute('PRAGMA synchronous=NORMAL;');
+          db.execute('PRAGMA busy_timeout=5000;');
         }),
       );
 

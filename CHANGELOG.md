@@ -1,5 +1,23 @@
 # Changelog
 
+## TVflow 1.2.0
+
+### Added
+- Languages & countries (Settings > Content): the list is built from your own playlist. Tick as many as you watch and every other category is hidden in Live TV, Movies and Series. Choose for all three at once or one at a time. Nothing is deleted, and categories added by later updates follow your choice. Favourites in hidden categories are hidden with them.
+- Categories & groups: find categories by name and hide or show all the matches at once.
+
+### Faster playlist updates
+- Lists keep working while a playlist is updating.
+- An update writes only what changed, so a routine one saves much sooner.
+- Live TV, Movies and Series download two at a time.
+- The TV guide is saved only for channels you have not hidden.
+
+### Fixed (TV)
+- Playlist settings could not be used with the remote: the highlight went to the hidden screen behind.
+- The remote now stays on whichever page or pop-up is showing, and Right from the Settings menu enters the page.
+- Categories, groups and favourites can be reordered with up and down buttons.
+- Cancelling the guide address box no longer clears the address.
+
 ## TVflow 1.1.1
 
 ### Faster, especially on Fire TV, Android TV and large playlists
