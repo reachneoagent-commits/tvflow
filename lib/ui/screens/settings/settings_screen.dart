@@ -1,5 +1,6 @@
 import '../../../core/platform.dart';
 import '../../../core/updates.dart';
+import '../../update_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1115,6 +1116,7 @@ class _VersionRowState extends State<_VersionRow> {
   String version = '…';
   String note = 'Checking for updates…';
   bool newer = false;
+  UpdateInfo? info;
 
   @override
   void initState() {
@@ -1128,8 +1130,13 @@ class _VersionRowState extends State<_VersionRow> {
     final u = await UpdateChecker.check();
     if (!mounted) return;
     setState(() {
+      info = u;
       newer = u?.newer ?? false;
-      note = u == null ? 'Could not check for updates' : (u.newer ? 'Update available: ${u.latest}. Tap to download.' : 'You have the latest version');
+      note = u == null
+          ? 'Could not check for updates. Select to try again.'
+          : !u.newer
+              ? 'You have the latest version. Select to check again.'
+              : 'Update available: ${u.latest}. Select to ${u.canSelfUpdate ? 'install' : 'download'} it.';
     });
   }
 
@@ -1137,6 +1144,15 @@ class _VersionRowState extends State<_VersionRow> {
   Widget build(BuildContext context) => SettingsRow(
         title: 'Version $version',
         subtitle: note,
-        onTap: () => newer ? launchUrl(Uri.parse(releasesPage)) : _run(),
+        onTap: () {
+          if (info?.canSelfUpdate ?? false) {
+            showUpdateDialog(context, info!);
+          } else if (newer) {
+            launchUrl(Uri.parse(releasesPage));
+          } else {
+            setState(() => note = 'Checking for updates…');
+            _run();
+          }
+        },
       );
 }

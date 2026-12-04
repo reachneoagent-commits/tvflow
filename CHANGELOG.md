@@ -1,5 +1,13 @@
 # Changelog
 
+## TVflow 1.1.0
+
+### Added (Android, Android TV, Fire TV)
+- TVflow updates itself: when a new version is out it offers to download and install it, with your playlist and settings kept. Android asks you to confirm each install, and to allow TVflow to install apps the first time. You can also check from Settings.
+
+### Fixed (TV)
+- The welcome screen's Add playlist buttons were below the bottom of the screen.
+
 ## TVflow 1.0.2
 
 ### Added (Fire TV / Android TV)

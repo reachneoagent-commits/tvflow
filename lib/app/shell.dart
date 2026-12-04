@@ -19,6 +19,7 @@ import '../ui/screens/search_screen.dart';
 import '../ui/cast_ui.dart';
 import '../ui/screens/settings/settings_screen.dart';
 import '../ui/theme.dart';
+import '../ui/update_dialog.dart';
 import '../ui/widgets.dart';
 
 /// Height of the top bar. The window's traffic lights sit at its left end.
@@ -48,7 +49,13 @@ class _ShellState extends State<Shell> {
     // One quiet check a few seconds after launch; tells the user only when a newer version exists.
     Future.delayed(const Duration(seconds: 6), () async {
       final u = await UpdateChecker.check();
-      if (mounted && u != null && u.newer) toast(context, 'TVflow ${u.latest} is available. See Settings > About to download it.');
+      if (!mounted || u == null || !u.newer) return;
+      // Never interrupt playback or another pop-up.
+      if (u.canSelfUpdate && (ModalRoute.of(context)?.isCurrent ?? false)) {
+        showUpdateDialog(context, u);
+      } else {
+        toast(context, 'TVflow ${u.latest} is available. See Settings > About to ${u.canSelfUpdate ? 'install' : 'download'} it.');
+      }
     });
   }
 
