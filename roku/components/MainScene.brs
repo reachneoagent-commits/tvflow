@@ -133,6 +133,10 @@ sub init()
     m.prevLive = invalid
     m.confirmAct = ""
     m.srch = invalid
+    m.searchTask = invalid
+    m.regions = {}
+    m.regionRows = []
+    m.regionPick = {}
     m.kbMode = ""
     m.loadedTab = -1
     m.pane = "browse"
@@ -247,13 +251,6 @@ sub applyFonts()
     m.epg.font = mkFont(22, true)
 end sub
 
-function num(v as dynamic) as float
-    t = type(v)
-    if t = "roString" or t = "String" then return val(v)
-    if t = "roInt" or t = "Integer" or t = "roInteger" or t = "LongInteger" or t = "roLongInteger" or t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" then return v
-    return 0
-end function
-
 function firstOf(o as object, keys as object) as string
     for each k in keys
         v = o[k]
@@ -263,31 +260,6 @@ function firstOf(o as object, keys as object) as string
             return s(v)
         end if
     end for
-    return ""
-end function
-
-function goodUrl(u as dynamic) as string
-    if type(u) = "roString" or type(u) = "String" then
-        if Left(u, 4) = "http" then
-            ' TMDB serves any size: ask for a small one so the Roku 3 doesn't load 600x900 posters
-            if Instr(1, u, "image.tmdb.org/t/p/") > 0 then
-                u = CreateObject("roRegex", "/t/p/[^/]+/", "").replace(u, "/t/p/w185/")
-            end if
-            return u
-        end if
-    end if
-    return ""
-end function
-
-' best thumbnail the provider data offers
-function pickPic(it as object) as string
-    keys = ["stream_icon", "cover", "movie_image", "cover_big"]
-    for each k in keys
-        u = goodUrl(it[k])
-        if u <> "" then return u
-    end for
-    bd = it.backdrop_path
-    if type(bd) = "roArray" and bd.count() > 0 then return goodUrl(bd[0])
     return ""
 end function
 
@@ -331,14 +303,6 @@ function makeContent(items as object) as object
         n.title = t
     end for
     return c
-end function
-
-function s(v as dynamic) as string
-    t = type(v)
-    if t = "roString" or t = "String" then return v
-    if t = "roInt" or t = "Integer" or t = "roInteger" or t = "LongInteger" or t = "roLongInteger" then return Str(v).trim()
-    if t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" then return Str(Int(v)).trim()
-    return ""
 end function
 
 sub setInfo(txt as string)
@@ -389,6 +353,7 @@ sub updateNav()
 end sub
 
 sub setPane(p as string)
+    if p <> "browse" then stopSearch()
     m.pane = p
     closeOverlays()
     m.cats.visible = (p = "browse")
@@ -523,6 +488,7 @@ sub setArea(area as string)
         h = "OK: select     Back: cancel"
         if m.mode = "settings" then h = "OK: open or change    Up: menu    Back: menu"
         if m.mode = "sources" then h = "OK: select    *: remove playlist    Up: menu    Back: menu"
+        if m.mode = "regions" then h = "OK: tick or untick    Back: leave without saving"
     end if
     if h = invalid then h = ""
     m.hint.text = h
@@ -646,12 +612,12 @@ sub onApi(event as object)
             m.status.text = "Refresh failed: " + Left(r.error, 16)
             return
         end if
+        if kind = "lgcat" then
+            onRegionCats(invalid)
+            return
+        end if
         m.status.text = "Could not load: " + Left(r.error, 20)
         if kind = "cats" then m.cats.content = makeContent(["(failed)"])
-        if kind = "srch" and m.srch <> invalid then
-            m.srch.idx = m.srch.idx + 1
-            runSearchStep()
-        end if
         if kind = "gd" then
             m.gdBusy = false
             guideNext()
@@ -680,8 +646,8 @@ sub onApi(event as object)
         onEpisodes(data, r)
     else if kind = "vinfo" then
         onVodInfo(data)
-    else if kind = "srch" then
-        onSearchData(data)
+    else if kind = "lgcat" then
+        onRegionCats(data)
     else if kind = "gd" then
         onGdData(data)
     else if kind = "gs" then
@@ -711,6 +677,7 @@ sub onNavTimer()
 end sub
 
 sub openTab(auto as boolean)
+    stopSearch()
     m.navTimer.control = "stop"
     m.loadedTab = m.tab
     m.catInfo = ""
@@ -788,7 +755,7 @@ sub onCats(data as dynamic, r as object)
 end sub
 
 sub onCatFocus()
-    m.srch = invalid
+    stopSearch()
     if m.tab < 0 or m.tab > 2 then return
     if m.tab <= 2 then
         cache = m.catCache[m.tab.toStr()]
@@ -1476,9 +1443,17 @@ sub onRecCats(data as dynamic)
     first = ""
     if type(data) = "roArray" then
         re = CreateObject("roRegex", "new|latest|recent|fresh|2026|2025|release", "i")
+        keep = keptRegions()
+        order = [1, 2, 0]
+        hid = {}
+        for each h in hiddenList(order[m.rc.i])
+            hid[h] = true
+        end for
         for each c in data
             id = s(c.category_id)
-            if id <> "" then
+            wanted = (id <> "" and not hid.doesExist(id))
+            if wanted and keep <> invalid then wanted = keep.doesExist(regionOfCategory(s(c.category_name)))
+            if wanted then
                 if first = "" then first = id
                 if best = "" and re.isMatch(s(c.category_name)) then best = id
             end if
@@ -1546,7 +1521,7 @@ sub doRefresh()
     m.video.control = "stop"
     m.video.visible = false
     hideToastNow()
-    m.srch = invalid
+    stopSearch()
     m.catCache = {}
     m.items = []
     m.grid.content = invalid
@@ -1795,75 +1770,94 @@ end sub
 
 sub startSearch(q as string)
     q = LCase(q.trim())
-    if q = "" then return
+    src = activeSource()
+    if q = "" or src = invalid then return
+    stopSearch()
     m.catTimer.control = "stop"
-    m.srch = { q: q, idx: 1, hits: [] }
+    jobs = []
+    for i = 1 to m.catIds.count() - 1
+        jobs.push(m.catIds[i])
+    end for
+    ' A category request still on its way must not overwrite the results.
+    m.curTag = ""
+    m.srch = { q: q, shown: 0 }
     m.items = []
+    m.itemsOrig = []
     m.grid.content = invalid
     m.header.text = m.tabNames[m.tab + 1] + " - search: " + q
-    runSearchStep()
+    m.status.text = "Searching..."
+    t = CreateObject("roSGNode", "SearchTask")
+    t.base = apiUrl(src, "")
+    t.jobs = jobs
+    t.q = q
+    t.kindIndex = m.tab
+    t.limit = 60
+    ' Newer Rokus can hold more replies in memory at once.
+    parallel = 3
+    if m.canHevc then parallel = 5
+    t.parallel = parallel
+    t.observeField("progress", "onSearchProgress")
+    m.searchTask = t
+    t.control = "run"
 end sub
 
-sub runSearchStep()
+sub stopSearch()
+    if m.searchTask <> invalid then
+        if m.srch <> invalid then m.status.text = m.srch.shown.toStr() + " results (search stopped)"
+        m.searchTask.unobserveField("progress")
+        m.searchTask.control = "stop"
+        m.searchTask = invalid
+    end if
+    m.srch = invalid
+end sub
+
+sub onSearchProgress(event as object)
     sr = m.srch
-    if sr = invalid then return
-    total = m.catIds.count() - 1
-    if sr.idx >= m.catIds.count() or sr.hits.count() >= 60 then
-        m.status.text = sr.hits.count().toStr() + " results for " + Left(sr.q, 16)
-        m.srch = invalid
-        if sr.hits.count() > 0 then
-            if m.tab = 0 then buildLiveViews()
-            if m.area = "search" or m.area = "cats" or m.area = "modes" then setArea("grid")
-        else if m.area = "grid" then
-            setArea("search")
+    if sr = invalid or m.searchTask = invalid then return
+    if not event.getRoSGNode().isSameNode(m.searchTask) then return
+    p = event.getData()
+    hits = p.hits
+    if hits.count() > sr.shown then
+        ' Results are only ever added at the end, so the highlighted title stays put.
+        if sr.shown = 0 then
+            m.sortMode = 0
+            m.items = []
+            m.itemsOrig = []
+            m.grid.content = CreateObject("roSGNode", "ContentNode")
         end if
+        fresh = []
+        for i = sr.shown to hits.count() - 1
+            fresh.push(hits[i])
+            m.items.push(hits[i])
+            m.itemsOrig.push(hits[i])
+        end for
+        more = gridContent(fresh)
+        m.grid.content.appendChildren(more.getChildren(-1, 0))
+        sr.shown = hits.count()
+    end if
+    if not p.finished then
+        m.status.text = "Searching " + p.done.toStr() + "/" + p.total.toStr() + ", " + sr.shown.toStr() + " found"
         return
     end if
-    src = activeSource()
-    actions = ["get_live_streams", "get_vod_streams", "get_series"]
-    m.status.text = "Searching " + sr.idx.toStr() + "/" + total.toStr() + ", " + sr.hits.count().toStr() + " found"
-    request(apiUrl(src, "&action=" + actions[m.tab] + "&category_id=" + m.catIds[sr.idx]), "srch")
+    msg = sr.shown.toStr() + " results for " + Left(sr.q, 16)
+    if p.failed > 0 then msg = msg + " (" + p.failed.toStr() + " skipped)"
+    n = sr.shown
+    stopSearch()
+    m.status.text = msg
+    if n > 0 then
+        if m.tab = 0 then buildLiveViews()
+        if m.area = "search" or m.area = "cats" or m.area = "modes" then setArea("grid")
+    else if m.area = "grid" then
+        setArea("search")
+    end if
 end sub
 
-sub onSearchData(data as dynamic)
-    sr = m.srch
-    if sr = invalid then return
-    added = false
-    if type(data) = "roArray" then
-        for each it in data
-            if sr.hits.count() >= 60 then exit for
-            nm = s(it.name)
-            if Instr(1, LCase(nm), sr.q) > 0 then
-                pic = pickPic(it)
-                if m.tab = 2 then
-                    rec = { kind: "series", name: nm, id: s(it.series_id), ext: "", pic: pic, added: num(it.last_modified), rating: num(it.rating) }
-                else if m.tab = 0 then
-                    rec = { kind: "live", name: nm, id: s(it.stream_id), ext: "", pic: pic, added: num(it.added), rating: 0 }
-                else
-                    rec = { kind: "movie", name: nm, id: s(it.stream_id), ext: s(it.container_extension), pic: pic, added: num(it.added), rating: num(it.rating) }
-                end if
-                sr.hits.push(rec)
-                added = true
-            end if
-        end for
-    end if
-    if added then
-        m.items = sr.hits
-        m.itemsOrig = []
-        for each rr in sr.hits
-            m.itemsOrig.push(rr)
-        end for
-        m.sortMode = 0
-        m.grid.content = gridContent(sr.hits)
-    end if
-    sr.idx = sr.idx + 1
-    runSearchStep()
-end sub
 
 ' ---------- playback ----------
 sub startPlayback(rec as object, backTo as string)
     src = activeSource()
     if src = invalid then return
+    stopSearch()
     m.backTo = backTo
     m.pvOn = false
     m.pvTimer.control = "stop"
@@ -2227,6 +2221,10 @@ sub loadUser()
         r = ParseJson(sec.read("hid"))
         if type(r) = "roAssociativeArray" then m.hidden = r
     end if
+    if sec.exists("reg") then
+        r = ParseJson(sec.read("reg"))
+        if type(r) = "roAssociativeArray" then m.regions = r
+    end if
     if sec.exists("sq") then
         r = ParseJson(sec.read("sq"))
         if type(r) = "roArray" then m.sq = r
@@ -2243,6 +2241,7 @@ end sub
 sub saveExtras()
     sec = CreateObject("roRegistrySection", "tvone_user")
     sec.write("hid", FormatJson(m.hidden))
+    sec.write("reg", FormatJson(m.regions))
     sec.write("sq", FormatJson(m.sq))
     sec.write("set", FormatJson(m.set))
     sec.flush()
@@ -2773,6 +2772,8 @@ sub onListSelect()
     if m.area <> "list" then return
     if m.mode = "settings" then
         settingsAction(i)
+    else if m.mode = "regions" then
+        regionAction(i)
     else if m.mode = "sources" then
         if i < m.sources.count() then
             openSourceMenu(i)
@@ -2895,13 +2896,19 @@ function listHas(arr as object, v as string) as boolean
 end function
 
 sub applyHidden(cache as object, t as integer)
-    hid = hiddenList(t)
+    hid = {}
+    for each id in hiddenList(t)
+        hid[id] = true
+    end for
+    keep = keptRegions()
     names = ["Search..."]
     ids = ["__search"]
     for i = 1 to cache.allI.count() - 1
-        if not listHas(hid, cache.allI[i]) then
-            names.push(cache.allN[i])
-            ids.push(cache.allI[i])
+        if not hid.doesExist(cache.allI[i]) then
+            if keep = invalid or keep.doesExist(regionOfCategory(cache.allN[i])) then
+                names.push(cache.allN[i])
+                ids.push(cache.allI[i])
+            end if
         end if
     end for
     cache.names = names
@@ -3321,6 +3328,7 @@ sub showSettings(focus as boolean)
     if idx < 0 then idx = 0
     items = []
     items.push("Refresh playlist now")
+    items.push("Languages & countries:   " + regionSummary())
     items.push("Default sort:   " + sortNames[m.set.sort])
     items.push("Captions when playing:   " + capNames[m.set.caps])
     items.push("Show hidden categories again   (" + hiddenCount().toStr() + " hidden)")
@@ -3336,7 +3344,11 @@ sub settingsAction(row as integer)
         doRefresh()
         return
     end if
-    i = row - 1
+    if row = 1 then
+        openRegions()
+        return
+    end if
+    i = row - 2
     if i = 0 then
         m.set.sort = (m.set.sort + 1) mod 4
         saveExtras()
@@ -3357,7 +3369,7 @@ sub settingsAction(row as integer)
         hv = "No"
         if m.canHevc then hv = "Yes"
         d = CreateObject("roSGNode", "StandardMessageDialog")
-        d.title = "TVflow for Roku  1.3"
+        d.title = "TVflow for Roku  1.4"
         d.message = ["Device: " + m.model, "4K / HEVC playback: " + hv, "Long lists show up to " + m.maxItems.toStr() + " titles."]
         d.buttons = ["OK"]
         d.observeField("buttonSelected", "onAboutDialog")
@@ -3995,7 +4007,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return false
     end if
     if key = "back" then
-        if a = "list" and (m.mode = "form" or m.mode = "addtype") then
+        if a = "list" and m.mode = "regions" then
+            showSettings(true)
+            m.list.jumpToItem = 1
+        else if a = "list" and (m.mode = "form" or m.mode = "addtype") then
             showSources()
         else if a = "grid" then
             setArea("cats")

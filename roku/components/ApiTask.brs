@@ -1,13 +1,14 @@
 sub init()
-    m.top.functionName = "run"
+    m.top.functionName = "fetch"
 end sub
 
-sub run()
+sub fetch()
     xfer = CreateObject("roUrlTransfer")
     port = CreateObject("roMessagePort")
     xfer.setMessagePort(port)
     xfer.setUrl(m.top.url)
     xfer.retainBodyOnError(true)
+    xfer.enableEncodings(true)
     res = { code: 0, body: "", error: "" }
     if not xfer.asyncGetToString() then
         res.error = "could not start request"
