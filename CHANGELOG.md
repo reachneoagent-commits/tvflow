@@ -1,5 +1,10 @@
 # Changelog
 
+## TVflow for Roku 1.4
+
+- Search looks through several categories at once and does its work in the background, so the remote stays responsive.
+- Languages & countries (Settings): the list is built from your own playlist. Tick as many as you watch and every other category is left out of Live TV, Movies, Series and search.
+
 ## TVflow 1.2.0
 
 ### Added

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="SearchTask" extends="Task">
+  <interface>
+    <field id="base" type="string" />
+    <field id="jobs" type="array" />
+    <field id="q" type="string" />
+    <field id="kindIndex" type="integer" />
+    <field id="limit" type="integer" />
+    <field id="parallel" type="integer" />
+    <field id="progress" type="assocarray" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Items.brs" />
+  <script type="text/brightscript" uri="pkg:/components/SearchTask.brs" />
+</component>
