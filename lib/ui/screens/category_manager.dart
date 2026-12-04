@@ -25,6 +25,7 @@ class _CategoryManagerState extends State<_CategoryManager> {
   List<CategoryView> groups = [];
   List<CategoryView> cats = [];
   bool loading = true;
+  String filter = '';
 
   @override
   void initState() {
@@ -92,12 +93,36 @@ class _CategoryManagerState extends State<_CategoryManager> {
     if (cats.isEmpty) {
       return const EmptyState(icon: LucideIcons.layoutGrid, title: 'No categories');
     }
+    final words = filter.toLowerCase().trim();
+    final shown = words.isEmpty ? cats : [for (final c in cats) if (c.name.toLowerCase().contains(words)) c];
+    Future<void> all(bool hidden) async {
+      await state.repo.setCategoriesHidden(widget.sourceId, widget.type,
+          [for (final c in shown) if (c.hidden != hidden) c.id], hidden);
+      await _load();
+    }
+
     return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+        child: Row(children: [
+          Expanded(
+            child: TvEditGate(
+              child: TextField(
+                decoration: const InputDecoration(isDense: true, hintText: 'Find categories, e.g. FR or sport'),
+                onChanged: (v) => setState(() => filter = v),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(onPressed: () => all(true), child: Text(words.isEmpty ? 'Hide all' : 'Hide ${shown.length}')),
+          TextButton(onPressed: () => all(false), child: Text(words.isEmpty ? 'Show all' : 'Show ${shown.length}')),
+        ]),
+      ),
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
         child: Row(children: [
           Expanded(
-            child: Text('Drag to reorder. Hidden categories disappear from the sidebar.',
+            child: Text(isTv ? 'Arrows move a category; the eye hides it from the sidebar.' : 'Drag to reorder. Hidden categories disappear from the sidebar.',
                 style: TextStyle(color: p.ink2, fontSize: 13)),
           ),
           TextButton(
@@ -115,22 +140,28 @@ class _CategoryManagerState extends State<_CategoryManager> {
         child: ReorderableListView.builder(
           buildDefaultDragHandles: false,
           padding: const EdgeInsets.only(bottom: 20),
-          itemCount: cats.length,
+          itemCount: shown.length,
           onReorderItem: _reorderCats,
           itemBuilder: (_, i) {
-            final c = cats[i];
+            final c = shown[i];
             return Container(
               key: ValueKey(c.id),
               decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
               padding: const EdgeInsets.symmetric(horizontal: 12),
               height: 50,
               child: Row(children: [
-                ReorderableDragStartListener(
-                  index: i,
-                  child: const MouseRegion(
-                      cursor: SystemMouseCursors.grab,
-                      child: Padding(padding: EdgeInsets.all(8), child: Icon(LucideIcons.gripVertical, size: 20))),
-                ),
+                // Reordering works on the full list only.
+                if (words.isNotEmpty)
+                  const SizedBox(width: 8)
+                else if (isTv)
+                  MoveButtons(index: i, count: cats.length, onMove: _reorderCats)
+                else
+                  ReorderableDragStartListener(
+                    index: i,
+                    child: const MouseRegion(
+                        cursor: SystemMouseCursors.grab,
+                        child: Padding(padding: EdgeInsets.all(8), child: Icon(LucideIcons.gripVertical, size: 20))),
+                  ),
                 Expanded(
                   child: Text(c.name,
                       style: TextStyle(
@@ -189,11 +220,14 @@ class _CategoryManagerState extends State<_CategoryManager> {
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     height: 50,
                     child: Row(children: [
-                      ReorderableDragStartListener(
-                        index: i,
-                        child: const Padding(
-                            padding: EdgeInsets.all(8), child: Icon(LucideIcons.gripVertical, size: 20)),
-                      ),
+                      if (isTv)
+                        MoveButtons(index: i, count: groups.length, onMove: _reorderGroups)
+                      else
+                        ReorderableDragStartListener(
+                          index: i,
+                          child: const Padding(
+                              padding: EdgeInsets.all(8), child: Icon(LucideIcons.gripVertical, size: 20)),
+                        ),
                       Expanded(child: Text(g.name, style: const TextStyle(fontSize: 15))),
                       IconBtn(LucideIcons.pencil, tooltip: 'Rename', onTap: () async {
                         final n = await promptText(context, title: 'Rename group', initial: g.name);

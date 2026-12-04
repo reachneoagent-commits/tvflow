@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tvflow/core/hlc.dart';
+import 'package:tvflow/core/regions.dart';
 import 'package:tvflow/data/database/schema.dart';
 import 'package:tvflow/data/repository.dart';
 import 'package:tvflow/data/sources/models.dart';
@@ -66,5 +67,57 @@ void main() {
     expect(rows.first.itemId, 'last');
     expect(rows.any((r) => r.itemId == 'x0'), isFalse);
     await sub.cancel();
+  });
+
+  group('languages and countries', () {
+    test('read from the way playlists name categories', () {
+      expect(regionOfName('US | News'), 'United States');
+      expect(regionOfName('|FR| Cinéma'), 'French');
+      expect(regionOfName('[DE] Sport'), 'German');
+      expect(regionOfName('USA | Houston'), 'United States');
+      expect(regionOfName('4K | ES | Movies'), 'Spain');
+      expect(regionOfName('SPANISH MOVIES'), 'Spanish');
+      expect(regionOfName('Movies - English'), 'English');
+      expect(regionOfName('US NEWS'), 'United States');
+      expect(regionOfName('IN THEATRES'), isNull);
+      expect(regionOfName('It Takes Two'), isNull);
+      expect(regionOfName('Action'), isNull);
+      expect(regionOf('Action', {'EN': 9}, 10), 'English');
+      expect(regionOf('Action', {'EN': 3}, 10), otherRegion);
+    });
+
+    ImportBatch batch(List<(String, String)> cats) => ImportBatch(ContentType.live, [
+          for (final c in cats) ImportedCategory(c.$1, c.$2)
+        ], [
+          for (final c in cats) ImportedItem(type: ContentType.live, id: 'i${c.$1}', name: 'ch ${c.$1}', categoryId: c.$1)
+        ]);
+    Future<List<String>> visible() async => [for (final c in await repo.categories('r', ContentType.live)) c.name];
+
+    test('keeping several shows only those, also after an update adds categories', () async {
+      await repo.replaceCatalog('r', batch([('1', 'US | News'), ('2', 'ES | Cine'), ('3', 'FR | Sport'), ('4', 'US | Kids')]));
+      await repo.setHidden('r', ContentType.live, 'category', '4', true);
+      await repo.showRegions('r', [ContentType.live], {'United States', 'Spain'});
+      expect(await visible(), ['US | News', 'ES | Cine']);
+      await repo.replaceCatalog('r',
+          batch([('1', 'US | News'), ('2', 'ES | Cine'), ('3', 'FR | Sport'), ('4', 'US | Kids'), ('5', 'FR | Kids'), ('6', 'ES | News')]));
+      expect(await visible(), ['US | News', 'ES | Cine', 'ES | News']);
+      await repo.showRegions('r', [ContentType.live], {'United States', 'Spain', 'French'});
+      expect(await visible(), ['US | News', 'ES | Cine', 'FR | Sport', 'FR | Kids', 'ES | News']);
+    });
+  });
+
+  test('an update writes only what differs', () async {
+    ImportBatch b(List<String> names) => ImportBatch(ContentType.movie, [ImportedCategory('1', 'US | A')],
+        [for (var i = 0; i < names.length; i++) ImportedItem(type: ContentType.movie, id: 'm$i', name: names[i], categoryId: '1')]);
+    final names = [for (var i = 0; i < 20; i++) 'film $i'];
+    expect(await repo.replaceCatalog('u', b(names)), isTrue);
+    expect(await repo.replaceCatalog('u', b(names)), isFalse);
+    names[3] = 'renamed';
+    names.removeLast();
+    expect(await repo.replaceCatalog('u', b(names)), isTrue);
+    const q = BrowseQuery(sourceId: 'u', type: ContentType.movie);
+    final got = await repo.browse(q);
+    expect(got.length, 19);
+    expect(got[3].name, 'renamed');
   });
 }

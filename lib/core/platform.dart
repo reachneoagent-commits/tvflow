@@ -8,7 +8,7 @@ import '../state/app_state.dart';
 import '../ui/theme.dart' show PaletteX;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../ui/widgets.dart' show IconBtn, Pressable;
+import '../ui/widgets.dart' show IconBtn, Pressable, RoundIconButton;
 
 /// True on macOS, Windows and Linux, where TVflow has its own window.
 final bool isDesktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
@@ -106,10 +106,31 @@ FocusScopeNode? tvPopupScope() {
   return null;
 }
 
+// ---- Pages pushed over the main screen (playlist settings, details, add playlist) ----
+
+final List<FocusScopeNode? Function()> _tvPages = [];
+
+/// The focus scope of the pushed page on screen, if any. The main screen stays alive underneath,
+/// so without this the remote could wander onto buttons nobody can see.
+FocusScopeNode? tvPageScope() {
+  for (final p in _tvPages.reversed) {
+    final s = p();
+    if (s != null) return s;
+  }
+  return null;
+}
+
+/// Whatever the remote is confined to right now: a pop-up, else a pushed page.
+FocusScopeNode? tvTopScope() => tvPopupScope() ?? tvPageScope();
+
 // `mounted`: a remembered button may have left the screen since.
 bool _isButton(FocusNode? n) => n != null && n is! FocusScopeNode && (n.context?.mounted ?? false) && !_isContainer(n);
 
-bool _isClose(FocusNode n) => n.context?.findAncestorWidgetOfExactType<IconBtn>()?.icon == LucideIcons.x;
+bool _isClose(FocusNode n) {
+  final icon = n.context?.findAncestorWidgetOfExactType<IconBtn>()?.icon ??
+      n.context?.findAncestorWidgetOfExactType<RoundIconButton>()?.icon;
+  return icon == LucideIcons.x || icon == LucideIcons.arrowLeft || icon == LucideIcons.chevronLeft;
+}
 
 /// Puts the highlight inside a pop-up: keeps what is already selected there (an autofocused
 /// choice), else takes the first option. A close "X" is used only when [orClose] and nothing else exists.
@@ -142,7 +163,7 @@ Future<void> _settlePopup(FocusScopeNode? Function() popup, Duration first) asyn
   await Future<void>.delayed(first);
   for (var i = 0; i < 6; i++) {
     final s = popup();
-    if (s != null && tvPopupScope() == s && _enterPopup(s, orClose: i == 5)) return;
+    if (s != null && tvTopScope() == s && _enterPopup(s, orClose: i == 5)) return;
     await Future<void>.delayed(const Duration(milliseconds: 150));
   }
 }
@@ -150,18 +171,28 @@ Future<void> _settlePopup(FocusScopeNode? Function() popup, Duration first) asyn
 /// Goes back to the button a pop-up was opened from, unless something else already has the highlight.
 void _returnFocus(FocusNode? to) {
   Future<void>.delayed(const Duration(milliseconds: 60), () {
-    if (!_isButton(to) || !to!.canRequestFocus || tvPopupScope() != null) return;
+    if (!_isButton(to) || !to!.canRequestFocus) return;
+    // Never back onto something covered: a page or pop-up may have opened in the meantime.
+    final top = tvTopScope();
+    if (top != null && !to.ancestors.contains(top)) return;
+    if (!(ModalRoute.of(to.context!)?.isCurrent ?? true)) return;
     if (!_isButton(FocusManager.instance.primaryFocus)) to.requestFocus();
   });
 }
 
-/// Handles every pop-up that is a route (showDialog, showMenu, PopupMenuButton, bottom sheets).
+/// Route name of full-screen video pages, which run the remote themselves.
+const tvFullScreenRoute = 'full-screen';
+
+/// Handles every pop-up that is a route (showDialog, showMenu, PopupMenuButton, bottom sheets)
+/// and every page pushed over the main screen.
 class TvPopupObserver extends NavigatorObserver {
   final _open = <Route<dynamic>, ({FocusScopeNode? Function() scope, FocusNode? from})>{};
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (!isTv || route is! PopupRoute) return;
+    if (!isTv) return;
+    final popup = route is PopupRoute;
+    if (route is! ModalRoute || !popup && (route is! PageRoute || previousRoute == null || route.settings.name == tvFullScreenRoute)) return;
     FocusScopeNode? scope() {
       final c = route.subtreeContext;
       return route.isCurrent && c != null && c.mounted ? FocusScope.of(c) : null;
@@ -169,7 +200,7 @@ class TvPopupObserver extends NavigatorObserver {
 
     final p = FocusManager.instance.primaryFocus;
     _open[route] = (scope: scope, from: _isButton(p) ? p : null);
-    _tvPopups.add(scope);
+    (popup ? _tvPopups : _tvPages).add(scope);
     _settlePopup(scope, route.transitionDuration + const Duration(milliseconds: 60));
   }
 
@@ -183,6 +214,7 @@ class TvPopupObserver extends NavigatorObserver {
     final e = _open.remove(route);
     if (e == null) return;
     _tvPopups.remove(e.scope);
+    _tvPages.remove(e.scope);
     _returnFocus(e.from);
   }
 }
@@ -229,8 +261,8 @@ class _TvPopupState extends State<TvPopup> {
 
 /// Moves focus onto a button: the one nearest where focus was before, else the first on-screen.
 bool tvEnterFocus() {
-  final popup = tvPopupScope();
-  if (popup != null) return _enterPopup(popup);
+  final top = tvTopScope();
+  if (top != null) return _enterPopup(top);
   final primary = FocusManager.instance.primaryFocus;
   final scope = primary?.nearestScope ?? FocusManager.instance.rootScope;
   FocusNode? best;
@@ -270,8 +302,10 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
   // With a pop-up open, never move around the page behind it.
   final popup = tvPopupScope();
   if (popup != null && (lost || !cur.ancestors.contains(popup))) return _enterPopup(popup);
+  final page = tvPageScope();
+  if (popup == null && page != null && !lost && !cur.ancestors.contains(page)) return _enterPopup(page);
   if (lost && from == null) return tvEnterFocus();
-  final scope = (lost ? FocusManager.instance.rootScope : cur.nearestScope) ?? FocusManager.instance.rootScope;
+  final scope = (lost ? popup ?? page ?? FocusManager.instance.rootScope : cur.nearestScope) ?? FocusManager.instance.rootScope;
   final c = lost ? from! : cur.rect;
   final horizontal = dir == TraversalDirection.left || dir == TraversalDirection.right;
   FocusNode? best;
@@ -301,9 +335,12 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
     best.requestFocus();
     return true;
   }
+  final fromSide = !lost && dir == TraversalDirection.right && cur.context?.getInheritedWidgetOfExactType<TvSideScope>() != null;
   for (final n in scope.traversalDescendants) {
     if (n == cur || n is FocusScopeNode || !n.canRequestFocus || n.context == null) continue;
     if (_isContainer(n) || (!lost && cur.ancestors.contains(n))) continue;
+    // Right from a side menu goes into its page, never up to the menu bar.
+    if (fromSide && n.context!.getInheritedWidgetOfExactType<TvBarScope>() != null) continue;
     final r = n.rect;
     final double main;
     switch (dir) {
@@ -328,13 +365,19 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
       // channel grid) must never win over the next row of the same column.
       score = gap == 0 ? main + dx * 0.06 : 100000 + main + gap * 3;
     }
-    if (score < bestScore) {
-      bestScore = score;
+    // Between the page's rows (a heading sits there), a side menu takes the nearest one.
+    final ranked = fromSide && gap > 0 ? 100000 + gap : score;
+    if (ranked < bestScore) {
+      bestScore = ranked;
       best = n;
     }
   }
   // Right never jumps to another row (the end of a row is the end); Left may, to reach the side list.
-  if (best != null && dir == TraversalDirection.right && bestScore >= 100000) return false;
+  // A side menu is the exception: Right from it enters the page, whatever row that starts on.
+  if (best != null && dir == TraversalDirection.right && bestScore >= 100000 &&
+      !fromSide) {
+    return false;
+  }
   if (best == null) return false;
   best.requestFocus();
   final ctx = best.context;
@@ -468,6 +511,13 @@ class _TvEditGateState extends State<TvEditGate> {
       child: AbsorbPointer(child: ExcludeFocus(child: widget.child)),
     );
   }
+}
+
+/// Marks a side menu whose Right key leads into the page beside it.
+class TvSideScope extends InheritedWidget {
+  const TvSideScope({super.key, required super.child});
+  @override
+  bool updateShouldNotify(TvSideScope oldWidget) => false;
 }
 
 /// Marks the menu bar, so navigation can tell when focus is up there.

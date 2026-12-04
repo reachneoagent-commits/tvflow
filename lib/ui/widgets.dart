@@ -122,6 +122,20 @@ class StepSlider extends StatelessWidget {
   }
 }
 
+/// Up and down buttons for reordering a list with a remote, which cannot drag.
+class MoveButtons extends StatelessWidget {
+  const MoveButtons({super.key, required this.index, required this.count, required this.onMove});
+  final int index, count;
+  final void Function(int from, int to) onMove;
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        IconBtn(LucideIcons.arrowUp, tooltip: 'Move up', color: index == 0 ? context.pal.ink3 : null,
+            onTap: () { if (index > 0) onMove(index, index - 1); }),
+        IconBtn(LucideIcons.arrowDown, tooltip: 'Move down', color: index == count - 1 ? context.pal.ink3 : null,
+            onTap: () { if (index < count - 1) onMove(index, index + 1); }),
+      ]);
+}
+
 class ThinBar extends StatelessWidget {
   const ThinBar(this.value, {super.key, this.height = 3, this.color, this.track});
   final double value;
@@ -671,9 +685,10 @@ class SettingsSwitch extends StatelessWidget {
     subtitle: subtitle,
     icon: icon,
     onTap: () => onChanged(!value),
-    trailing: Transform.scale(
-      scale: 0.72,
-      child: Switch(value: value, onChanged: onChanged),
+    // The row is the button: a remote must not stop a second time on the switch itself.
+    trailing: ExcludeFocus(
+      excluding: isTv,
+      child: Transform.scale(scale: 0.72, child: Switch(value: value, onChanged: onChanged)),
     ),
   );
 }
@@ -859,7 +874,10 @@ Future<String?> promptText(
   String? initial,
   String label = 'Name',
   String action = 'Save',
+  bool allowEmpty = false,
 }) {
+  // With [allowEmpty], saving an empty field returns '' and only cancelling returns null.
+  String? value(String v) => v.trim().isEmpty && !allowEmpty ? null : v.trim();
   final ctl = TextEditingController(text: initial);
   return showDialog<String>(
     context: context,
@@ -871,13 +889,13 @@ Future<String?> promptText(
           controller: ctl,
           autofocus: true,
           decoration: InputDecoration(labelText: label),
-          onSubmitted: (v) => Navigator.pop(c, v.trim().isEmpty ? null : v.trim()),
+          onSubmitted: (v) => Navigator.pop(c, value(v)),
         )),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
         TextButton(
-          onPressed: () => Navigator.pop(c, ctl.text.trim().isEmpty ? null : ctl.text.trim()),
+          onPressed: () => Navigator.pop(c, value(ctl.text)),
           child: Text(action),
         ),
       ],

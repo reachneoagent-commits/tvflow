@@ -1,3 +1,4 @@
+import '../core/regions.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -115,6 +116,15 @@ class ItemView {
 }
 
 /// A category entry for the sidebar.
+/// One language or country found in a playlist's category names.
+class RegionInfo {
+  RegionInfo(this.name);
+  final String name;
+  final categories = <ContentType, int>{};
+  int titles = 0;
+  bool shown = false;
+}
+
 class CategoryView {
   CategoryView({
     required this.id,
@@ -303,42 +313,103 @@ class Repository {
   // Import
   // ---------------------------------------------------------------------------
 
-  /// Replaces one content type of a source's catalogue.
-  Future<void> replaceCatalog(String sourceId, ImportBatch batch) async {
+  /// Replaces one content type of a source's catalogue. Only what differs from last time is
+  /// written, so a routine update of a large playlist is quick. Returns false when nothing differed.
+  Future<bool> replaceCatalog(String sourceId, ImportBatch batch) async {
     final catNames = {for (final c in batch.categories) c.id: c.name};
+    final type = batch.type.key;
+    var changed = false;
     await db.transaction(() async {
-      await (db.delete(db.items)
-            ..where((t) => t.sourceId.equals(sourceId) & t.type.equals(batch.type.key)))
-          .go();
-      await (db.delete(db.categories)
-            ..where((t) => t.sourceId.equals(sourceId) & t.type.equals(batch.type.key)))
-          .go();
-      await db.batch((b) {
-        var i = 0;
-        b.insertAll(
-          db.categories,
-          [
-            for (final c in batch.categories)
-              CategoriesCompanion.insert(
-                sourceId: sourceId,
-                type: batch.type.key,
-                id: c.id,
-                name: c.name,
-                position: Value(i++),
-              )
-          ],
-          mode: InsertMode.insertOrReplace,
-        );
-      });
-      const chunk = 5000;
-      for (var start = 0; start < batch.items.length; start += chunk) {
-        final slice = batch.items.skip(start).take(chunk);
-        var pos = start;
+      final oldCats = await (db.select(db.categories)
+            ..where((c) => c.sourceId.equals(sourceId) & c.type.equals(type))
+            ..orderBy([(c) => OrderingTerm(expression: c.position)]))
+          .get();
+      final newCats = {for (final c in batch.categories) c.id: c.name}.entries.toList();
+      var sameCats = oldCats.length == newCats.length;
+      for (var i = 0; sameCats && i < oldCats.length; i++) {
+        sameCats = oldCats[i].id == newCats[i].key && oldCats[i].name == newCats[i].value;
+      }
+      final wasNamed = {for (final c in oldCats) c.id: c.name};
+
+      // id → (item, position); a repeated id keeps its last entry.
+      final incoming = <String, (ImportedItem, int)>{};
+      for (var i = 0; i < batch.items.length; i++) {
+        incoming[batch.items[i].id] = (batch.items[i], i);
+      }
+      final rows = await db.customSelect(
+        'SELECT id, name, category_id, icon, rating, added, year, release_date, position, epg_id, '
+        'tmdb_id, archive_days, ext, url, plot, extra FROM items WHERE source_id = ? AND type = ?',
+        variables: [Variable(sourceId), Variable(type)],
+      ).get();
+      final gone = <String>[];
+      final same = <String>{};
+      for (final r in rows) {
+        final d = r.data;
+        final id = d['id'] as String;
+        final n = incoming[id];
+        if (n == null) {
+          gone.add(id);
+          continue;
+        }
+        final it = n.$1;
+        if (d['name'] == it.name &&
+            d['category_id'] == it.categoryId &&
+            d['position'] == n.$2 &&
+            d['icon'] == it.icon &&
+            d['rating'] == it.rating &&
+            d['added'] == it.added &&
+            d['year'] == it.year &&
+            d['release_date'] == it.releaseDate &&
+            d['epg_id'] == it.epgId &&
+            d['tmdb_id'] == it.tmdbId &&
+            d['archive_days'] == it.archiveDays &&
+            d['ext'] == it.ext &&
+            d['url'] == it.url &&
+            d['plot'] == it.plot &&
+            d['extra'] == _extraJson(it) &&
+            wasNamed[it.categoryId] == catNames[it.categoryId]) {
+          same.add(id);
+        }
+      }
+      var write = [for (final e in incoming.entries) if (!same.contains(e.key)) e.value];
+      // When most of it moved, starting clean is cheaper than patching row by row.
+      final rebuild = rows.isEmpty || (write.length + gone.length) * 5 > rows.length * 2;
+      if (rebuild) {
+        await (db.delete(db.items)..where((t) => t.sourceId.equals(sourceId) & t.type.equals(type))).go();
+        write = incoming.values.toList();
+      } else {
+        for (var i = 0; i < gone.length; i += 500) {
+          final ids = gone.skip(i).take(500).toList();
+          await (db.delete(db.items)
+                ..where((t) => t.sourceId.equals(sourceId) & t.type.equals(type) & t.id.isIn(ids)))
+              .go();
+        }
+      }
+      changed = !sameCats || gone.isNotEmpty || write.isNotEmpty;
+      if (!sameCats) {
+        await (db.delete(db.categories)..where((t) => t.sourceId.equals(sourceId) & t.type.equals(type))).go();
+        await db.batch((b) {
+          var i = 0;
+          b.insertAll(
+            db.categories,
+            [
+              for (final c in newCats)
+                CategoriesCompanion.insert(
+                    sourceId: sourceId, type: type, id: c.key, name: c.value, position: Value(i++))
+            ],
+            mode: InsertMode.insertOrReplace,
+          );
+        });
+      }
+      // Small slices: each one is prepared on the screen's thread, which must stay responsive.
+      const chunk = 1500;
+      for (var start = 0; start < write.length; start += chunk) {
+        final slice = write.skip(start).take(chunk);
         await db.batch((b) {
           b.insertAll(
             db.items,
             [
-              for (final it in slice)
+              for (final (it, pos) in slice)
                 ItemsCompanion.insert(
                   sourceId: sourceId,
                   type: it.type.key,
@@ -352,24 +423,151 @@ class Repository {
                   added: Value(it.added),
                   year: Value(it.year),
                   releaseDate: Value(it.releaseDate),
-                  position: Value(pos++),
+                  position: Value(pos),
                   epgId: Value(it.epgId),
                   tmdbId: Value(it.tmdbId),
                   archiveDays: Value(it.archiveDays),
                   ext: Value(it.ext),
                   url: Value(it.url),
                   plot: Value(it.plot),
-                  extra: Value(it.extra == null || it.extra!.isEmpty
-                      ? null
-                      : jsonEncode(it.extra)),
+                  extra: Value(_extraJson(it)),
                 )
             ],
             mode: InsertMode.insertOrReplace,
           );
         });
       }
+      if (!sameCats) await _keepRegionChoice(sourceId, batch.type);
     });
-    catalogChanges.add(sourceId);
+    if (changed) catalogChanges.add(sourceId);
+    return changed;
+  }
+
+  String? _extraJson(ImportedItem it) => it.extra == null || it.extra!.isEmpty ? null : jsonEncode(it.extra);
+
+  // ---------------------------------------------------------------------------
+  // Languages & countries: show only the categories a viewer understands
+  // ---------------------------------------------------------------------------
+
+  static String _regionKey(String sourceId, ContentType type) => 'regions:$sourceId:${type.key}';
+
+  Future<Set<String>?> _keptRegions(String sourceId, ContentType type) async {
+    final row = await (db.select(db.prefs)
+          ..where((p) => p.key.equals(_regionKey(sourceId, type)) & p.deleted.equals(false)))
+        .getSingleOrNull();
+    if (row == null || row.value.isEmpty) return null;
+    return (jsonDecode(row.value) as List).cast<String>().toSet();
+  }
+
+  /// Every category of one type with the language or country it belongs to.
+  Future<List<({String id, String region, int titles, bool hidden})>> _categoryRegions(
+      String sourceId, ContentType type) async {
+    final cats = await categories(sourceId, type, includeHidden: true);
+    final rows = await db.customSelect(
+      'SELECT category_id AS c, lang, COUNT(*) AS n FROM items WHERE source_id = ? AND type = ? '
+      'GROUP BY category_id, lang',
+      variables: [Variable(sourceId), Variable(type.key)],
+    ).get();
+    final total = <String, int>{};
+    final codes = <String, Map<String, int>>{};
+    for (final r in rows) {
+      final c = r.readNullable<String>('c') ?? '';
+      final n = r.read<int>('n');
+      total[c] = (total[c] ?? 0) + n;
+      final lang = r.readNullable<String>('lang');
+      if (lang != null) (codes[c] ??= {})[lang] = n;
+    }
+    return [
+      for (final c in cats)
+        if (!c.isGroup)
+          (id: c.id, region: regionOf(c.name, codes[c.id] ?? const {}, total[c.id] ?? 0),
+              titles: total[c.id] ?? 0, hidden: c.hidden),
+    ];
+  }
+
+  /// The languages and countries found in this playlist, biggest first, "Other" last.
+  /// [RegionInfo.shown] is true when any of its categories is currently visible.
+  Future<List<RegionInfo>> regions(String sourceId, List<ContentType> types) async {
+    final found = <String, RegionInfo>{};
+    for (final t in types) {
+      for (final c in await _categoryRegions(sourceId, t)) {
+        final r = found[c.region] ??= RegionInfo(c.region);
+        r.categories[t] = (r.categories[t] ?? 0) + 1;
+        r.titles += c.titles;
+        if (!c.hidden) r.shown = true;
+      }
+    }
+    int rank(RegionInfo r) => r.name == otherRegion ? 1 : 0;
+    return found.values.toList()
+      ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : b.titles.compareTo(a.titles));
+  }
+
+  /// Shows the categories of the languages in [keep] and hides the rest, for each of [types].
+  /// The choice is remembered, so categories a later update adds follow it.
+  /// Returns true when live channels came back, which then need their TV guide.
+  Future<bool> showRegions(String sourceId, List<ContentType> types, Set<String> keep) async {
+    var liveReturned = false;
+    await db.transaction(() async {
+      for (final t in types) {
+        final cats = await _categoryRegions(sourceId, t);
+        final before = await _keptRegions(sourceId, t);
+        final visible = {for (final c in cats) if (!c.hidden) c.region};
+        final writes = <(String, bool)>[];
+        for (final c in cats) {
+          if (!keep.contains(c.region)) {
+            if (!c.hidden) writes.add((c.id, true));
+          } else if (c.hidden && (!visible.contains(c.region) || (before != null && !before.contains(c.region)))) {
+            // A language being switched back on. Categories hidden one by one in a language
+            // that stayed on are left as they are.
+            writes.add((c.id, false));
+          }
+        }
+        await _writeHidden(sourceId, t, writes);
+        if (t == ContentType.live && writes.any((w) => !w.$2)) liveReturned = true;
+        final all = cats.every((c) => keep.contains(c.region));
+        await db.into(db.prefs).insertOnConflictUpdate(PrefsCompanion.insert(
+            key: _regionKey(sourceId, t),
+            value: all ? '' : jsonEncode(keep.toList()),
+            hlc: stamp(),
+            deleted: const Value(false)));
+      }
+    });
+    _changed('hidden');
+    return liveReturned;
+  }
+
+  /// After an update brought new categories: hide those outside the remembered languages.
+  /// Anything the viewer has already hidden or shown by hand is left alone.
+  Future<void> _keepRegionChoice(String sourceId, ContentType type) async {
+    final keep = await _keptRegions(sourceId, type);
+    if (keep == null) return;
+    final decided = {
+      for (final h in await (db.select(db.hidden)
+            ..where((h) => h.sourceId.equals(sourceId) & h.type.equals(type.key) & h.kind.equals('category')))
+          .get())
+        h.refId
+    };
+    await _writeHidden(sourceId, type, [
+      for (final c in await _categoryRegions(sourceId, type))
+        if (!keep.contains(c.region) && !decided.contains(c.id)) (c.id, true)
+    ]);
+  }
+
+  /// Hides or shows many categories at once.
+  Future<void> setCategoriesHidden(String sourceId, ContentType type, List<String> ids, bool hidden) async {
+    await _writeHidden(sourceId, type, [for (final id in ids) (id, hidden)]);
+    _changed('hidden');
+  }
+
+  Future<void> _writeHidden(String sourceId, ContentType type, List<(String, bool)> writes) async {
+    if (writes.isEmpty) return;
+    await db.batch((b) {
+      b.insertAllOnConflictUpdate(db.hidden, [
+        for (final (id, hidden) in writes)
+          HiddenCompanion.insert(
+              sourceId: sourceId, type: type.key, kind: 'category', refId: id, hlc: stamp(), deleted: Value(!hidden))
+      ]);
+    });
   }
 
   Future<void> putSeriesDetail(
@@ -380,6 +578,22 @@ class Repository {
           fetchedAt: DateTime.now().millisecondsSinceEpoch,
           json: jsonEncode(d.toJson()),
         ));
+  }
+
+  /// Many at once, as a playlist file brings them: one write instead of thousands.
+  Future<void> putSeriesDetails(String sourceId, Map<String, SeriesDetail> details) async {
+    final at = DateTime.now().millisecondsSinceEpoch;
+    final entries = details.entries.toList();
+    for (var i = 0; i < entries.length; i += 500) {
+      final slice = entries.skip(i).take(500);
+      await db.batch((b) {
+        b.insertAllOnConflictUpdate(db.seriesCache, [
+          for (final e in slice)
+            SeriesCacheCompanion.insert(
+                sourceId: sourceId, seriesId: e.key, fetchedAt: at, json: jsonEncode(e.value.toJson()))
+        ]);
+      });
+    }
   }
 
   Future<(SeriesDetail, int)?> seriesDetail(String sourceId, String seriesId) async {
@@ -560,10 +774,12 @@ class Repository {
 
   /// Language/region chips with item counts, most common first.
   Future<List<(String, int)>> chips(String sourceId, ContentType type) async {
+    final (hidden, hiddenVars) = await _notHidden(sourceId, type);
     final rows = await db.customSelect(
-      'SELECT lang, COUNT(*) AS c FROM items WHERE source_id = ? AND type = ? '
-      'AND lang IS NOT NULL GROUP BY lang HAVING c >= 3 ORDER BY lang ASC',
-      variables: [Variable(sourceId), Variable(type.key)],
+      'SELECT i.lang AS lang, COUNT(*) AS c FROM items i '
+      'WHERE ${['i.source_id = ?', 'i.type = ?', 'i.lang IS NOT NULL', ...hidden].join(' AND ')} '
+      'GROUP BY i.lang HAVING c >= 3 ORDER BY i.lang ASC',
+      variables: [Variable(sourceId), Variable(type.key), ...hiddenVars],
     ).get();
     return [for (final r in rows) (r.read<String>('lang'), r.read<int>('c'))];
   }
@@ -1123,9 +1339,11 @@ class Repository {
 
   /// Live channels (id → (epgId, name)) for EPG matching.
   Future<Map<String, (String?, String)>> liveChannelsForEpg(String sourceId) async {
+    // Hidden channels need no guide: leaving them out makes the guide much quicker to save.
+    final (hidden, hiddenVars) = await _notHidden(sourceId, ContentType.live);
     final rows = await db.customSelect(
-        'SELECT id, epg_id, name, extra FROM items WHERE source_id = ? AND type = \'live\'',
-        variables: [Variable(sourceId)]).get();
+        'SELECT i.id, i.epg_id, i.name FROM items i WHERE ${['i.source_id = ?', 'i.type = \'live\'', ...hidden].join(' AND ')}',
+        variables: [Variable(sourceId), ...hiddenVars]).get();
     final out = <String, (String?, String)>{};
     for (final r in rows) {
       out[r.read<String>('id')] = (r.readNullable<String>('epg_id'), r.read<String>('name'));

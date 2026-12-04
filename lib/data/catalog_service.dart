@@ -225,10 +225,25 @@ class CatalogService {
           var step = 0;
           Object? firstError;
           var loaded = 0;
+          // Two downloads at a time: quicker than one after another, without holding every
+          // list in memory at once on a small TV stick.
+          Future<(ImportBatch?, Object?)> get(ContentType t) =>
+              xc.fetch(t).then<(ImportBatch?, Object?)>((b) => (b, null), onError: (Object e) => (null, e));
+          _setProgress(s.id, RefreshProgress('Loading ${ContentType.live.label}…', 0));
+          final live = get(ContentType.live);
+          final movies = get(ContentType.movie);
+          final pending = {
+            ContentType.live: live,
+            ContentType.movie: movies,
+            ContentType.series: live.then((_) => get(ContentType.series)),
+          };
           for (final t in ContentType.values) {
             _setProgress(s.id, RefreshProgress('Loading ${t.label}…', step++ / 3));
             try {
-              final batch = await xc.fetch(t);
+              var (batch, error) = await pending[t]!;
+              // Some providers refuse two requests at once: ask again on its own.
+              if (batch == null) batch = await xc.fetch(t).catchError((Object _) => throw error!);
+              _setProgress(s.id, RefreshProgress('Saving ${t.label}…', (step - 0.5) / 3));
               final saved = await _replaceGuarded(s, batch, prevCounts[t], warnings);
               counts[t] = saved ? batch.items.length : prevCounts[t] ?? 0;
               loaded++;
@@ -273,9 +288,7 @@ class CatalogService {
           counts[t] = saved ? batch.items.length : prevCounts[t] ?? 0;
         }
         await repo.clearSeriesCache(s.id);
-        for (final e in result.series.entries) {
-          await repo.putSeriesDetail(s.id, e.key, e.value);
-        }
+        await repo.putSeriesDetails(s.id, result.series);
         await repo.cachePut('epg_urls:${s.id}', jsonEncode(result.epgUrls));
       } else if (kind == SourceKind.stalker) {
         final sc = stalker(s);
@@ -301,6 +314,8 @@ class CatalogService {
         seriesCount: Value(counts[ContentType.series] ?? 0),
         accountJson: Value(accountJson ?? prev?.accountJson),
       ));
+      // An update that changed no titles still has to clear an earlier error on screen.
+      if (prev?.lastError != null) repo.catalogChanges.add(s.id);
       int? guideProgrammes, guideChannels;
       String? guideNote;
       if (withEpg && s.epgEnabled) {

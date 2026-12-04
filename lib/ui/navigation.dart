@@ -17,6 +17,7 @@ import 'widgets.dart';
 
 /// Route without the default slide animation (desktop feel).
 Route<T> fadeRoute<T>(Widget page, {bool safe = true}) => PageRouteBuilder<T>(
+      settings: safe ? null : const RouteSettings(name: tvFullScreenRoute),
       pageBuilder: (_, _, _) => safe ? TvSafeArea(child: page) : page,
       transitionDuration: const Duration(milliseconds: 140),
       reverseTransitionDuration: const Duration(milliseconds: 100),

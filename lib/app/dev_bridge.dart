@@ -137,7 +137,7 @@ class DevBridge {
             'down': LogicalKeyboardKey.arrowDown,
             'left': LogicalKeyboardKey.arrowLeft,
             'right': LogicalKeyboardKey.arrowRight,
-            'ok': LogicalKeyboardKey.select,
+            'ok': Platform.isMacOS ? LogicalKeyboardKey.enter : LogicalKeyboardKey.select,
             'back': LogicalKeyboardKey.goBack,
             'menu': LogicalKeyboardKey.contextMenu,
           };
@@ -150,27 +150,32 @@ class DevBridge {
             'back': PhysicalKeyboardKey.escape,
             'menu': PhysicalKeyboardKey.contextMenu,
           };
+          // A window behind others loses focus to the root; keys need it back.
+          // ignore: invalid_use_of_protected_member
+          SchedulerBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          await _settle();
           for (final name in (q['k'] ?? '').split(',')) {
             final lk = keys[name], pk = phys[name];
             if (lk == null || pk == null) continue;
             if (name == 'back') {
               await navigatorKey.currentState?.maybePop();
             } else {
-              for (final type in [ui.KeyEventType.down, ui.KeyEventType.up]) {
-                ServicesBinding.instance.keyEventManager.handleKeyData(ui.KeyData(
-                    timeStamp: Duration.zero,
-                    type: type,
-                    physical: pk.usbHidUsage,
-                    logical: lk.keyId,
-                    character: null,
-                    synthesized: false));
+              // Dispatched straight to the focus tree: injected engine key data is held back
+              // until a platform key message that never comes.
+              for (final KeyEvent e in [
+                KeyDownEvent(physicalKey: pk, logicalKey: lk, timeStamp: Duration.zero),
+                KeyUpEvent(physicalKey: pk, logicalKey: lk, timeStamp: Duration.zero),
+              ]) {
+                HardwareKeyboard.instance.handleKeyEvent(e);
+                // ignore: deprecated_member_use
+                ServicesBinding.instance.keyEventManager.keyMessageHandler?.call(KeyMessage([e], null));
               }
             }
             await Future<void>.delayed(const Duration(milliseconds: 250));
             await _settle();
           }
           final pf = FocusManager.instance.primaryFocus;
-          final r = pf?.rect;
+          final r = pf?.context == null ? null : pf!.rect;
           _json(req, {
             'ok': true,
             'focus': pf == null ? null : '${pf.context?.widget.runtimeType}',
