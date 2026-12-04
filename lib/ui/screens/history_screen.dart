@@ -99,6 +99,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             radius: 10,
                             onTap: () => _open(r),
                             // Remote: the Menu key removes the entry (there is no small x to aim at).
+                            menuLabel: 'Remove from this list',
                             onSecondaryTapUp: isTv ? (_) => state.repo.removeWatch(r.sourceId, r.type, r.itemId) : null,
                             child: Container(
                               height: 64,

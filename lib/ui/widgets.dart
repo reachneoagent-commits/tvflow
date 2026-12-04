@@ -162,8 +162,12 @@ class Pressable extends StatefulWidget {
     this.onFocusChange,
     this.focusNode,
     this.autofocus = false,
+    this.menuLabel = 'Favourites, groups & more',
   });
   final bool autofocus;
+
+  /// What the remote's Menu button does here, shown in the TV hint bar.
+  final String menuLabel;
   final bool focusable;
   final ValueChanged<bool>? onFocusChange;
   final FocusNode? focusNode;
@@ -1037,4 +1041,75 @@ class _HeartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_HeartPainter old) => old.fill != fill || old.edge != edge;
+}
+
+/// TV footer: which remote button does what for the highlighted item.
+class TvHintBar extends StatefulWidget {
+  const TvHintBar({super.key});
+  @override
+  State<TvHintBar> createState() => _TvHintBarState();
+}
+
+class _TvHintBarState extends State<TvHintBar> {
+  String? _menu;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final c = FocusManager.instance.primaryFocus?.context;
+      final item = c != null && c.mounted ? c.findAncestorWidgetOfExactType<Pressable>() : null;
+      final menu = item?.onSecondaryTapUp == null ? null : item!.menuLabel;
+      if (menu != _menu) setState(() => _menu = menu);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => RemoteHints([
+        ('OK', _menu == null ? 'Select' : 'Open / play'),
+        if (_menu != null) ('\u2630 Menu', _menu!),
+        ('Arrows', 'Move'),
+        ('Back', 'Go back'),
+      ]);
+}
+
+/// A row of "button  what it does" pairs.
+class RemoteHints extends StatelessWidget {
+  const RemoteHints(this.hints, {super.key, this.onVideo = false});
+  final bool onVideo;
+  final List<(String, String)> hints;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      height: 34,
+      alignment: Alignment.center,
+      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        for (final (key, what) in hints) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(color: onVideo ? Colors.white24 : p.ghost, borderRadius: BorderRadius.circular(6)),
+            child: Text(key, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: onVideo ? Colors.white : p.accent)),
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(what, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: onVideo ? Colors.white70 : p.ink2)),
+          ),
+          const SizedBox(width: 22),
+        ],
+      ]),
+    );
+  }
 }

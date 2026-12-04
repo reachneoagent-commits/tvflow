@@ -224,6 +224,7 @@ class _ContinueCardState extends State<_ContinueCard> {
       width: w,
       child: Pressable(
         onTap: onTap,
+        menuLabel: 'Remove from this list',
         onSecondaryTapUp: (_) => onRemove(),
         radius: 14,
         tooltip: 'Continue watching',

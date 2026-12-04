@@ -166,6 +166,7 @@ class _ShellState extends State<Shell> {
                       ],
                     ),
                   ),
+                  if (isTv) const TvHintBar(),
                 ],
               ),
             ),

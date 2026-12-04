@@ -1,5 +1,11 @@
 # Changelog
 
+## TVflow 1.0.2
+
+### Added (Fire TV / Android TV)
+- A footer shows what each remote button does for the highlighted item, including the Menu (☰) button for favourites, groups and hide.
+- The player controls show the remote buttons for play, channel changing, skipping and favourites.
+
 ## TVflow 1.0.1
 
 ### Fixed (Fire TV / Android TV)

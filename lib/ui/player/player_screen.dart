@@ -1761,6 +1761,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ],
                 ),
+                if (isTv)
+                  ListenableBuilder(
+                    listenable: FocusManager.instance,
+                    builder: (_, _) => RemoteHints(
+                      onVideo: true,
+                      !focus.hasPrimaryFocus
+                          ? const [('OK', 'Press (\u2665 adds to favourites)'), ('Arrows', 'Move'), ('Back', 'Back to video')]
+                          : live
+                          ? const [('OK', 'Controls & favourite'), ('Up / Down', 'Change channel'), ('Back', 'Exit')]
+                          : const [('OK', 'Play / pause'), ('Left / Right', 'Skip'), ('Up / Down', 'Controls & favourite'), ('Back', 'Exit')],
+                    ),
+                  ),
               ],
             ),
           ),
