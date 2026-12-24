@@ -50,6 +50,31 @@ void main() {
     expect((e['peers'] as List).single['endpoint'], '[2001:db8::1]:51820');
   });
 
+  test('the Mac app may show the file window', () {
+    for (final f in ['Release', 'DebugProfile']) {
+      expect(File('macos/Runner/$f.entitlements').readAsStringSync(),
+          contains(RegExp(r'files\.user-selected\.read-write</key>\s*<true/>')), reason: f);
+    }
+  });
+
+  test('reads files as other programs save them', () async {
+    final dir = await Directory.systemTemp.createTemp('tvflow-wg');
+    final f = File('${dir.path}/a.conf');
+    final units = conf().codeUnits;
+    for (final bytes in [
+      utf8.encode('\uFEFF${conf()}'),
+      [0xFF, 0xFE, for (final u in units) ...[u & 255, u >> 8]],
+      [0xFE, 0xFF, for (final u in units) ...[u >> 8, u & 255]],
+      [0x23, 0xE9, 0x0A, ...units],
+    ]) {
+      await f.writeAsBytes(bytes);
+      expect(WgConfig.parse(await WgConfig.read(f)).server, '192.0.2.9');
+    }
+    await f.writeAsBytes(List.filled(70000, 65));
+    await expectLater(WgConfig.read(f), says('not a WireGuard file'));
+    await dir.delete(recursive: true);
+  });
+
   test('says what is wrong with a file', () {
     expect(() => WgConfig.parse('#EXTM3U'), says('not a WireGuard file'));
     expect(() => WgConfig.parse(conf(key: 'abc')), says('private key'));

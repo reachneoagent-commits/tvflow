@@ -27,6 +27,19 @@ class WgConfig {
   /// The server's name, for showing.
   String get server => peers.first.host;
 
+  /// The text of a file the user chose. Windows programs may save it as UTF-16.
+  static Future<String> read(File file) async {
+    if (await file.length() > 64 * 1024) throw WgError(_notWireGuard);
+    final b = await file.readAsBytes();
+    if (b.length >= 2 && (b[0] == 0xFF && b[1] == 0xFE || b[0] == 0xFE && b[1] == 0xFF)) {
+      final lo = b[0] == 0xFF ? 0 : 1;
+      return String.fromCharCodes([for (var i = 2; i + 1 < b.length; i += 2) b[i + lo] | b[i + 1 - lo] << 8]);
+    }
+    return utf8.decode(b, allowMalformed: true);
+  }
+
+  static const _notWireGuard = 'This is not a WireGuard file. It should have an [Interface] part and a [Peer] part.';
+
   static WgConfig parse(String text) {
     final interface = <String, List<String>>{};
     final peers = <Map<String, List<String>>>[];
@@ -48,7 +61,7 @@ class WgConfig {
       section.putIfAbsent(line.substring(0, i).trim().toLowerCase(), () => []).addAll(values);
     }
     if (interface.isEmpty || peers.isEmpty) {
-      throw WgError('This is not a WireGuard file. It should have an [Interface] part and a [Peer] part.');
+      throw WgError(_notWireGuard);
     }
     if (interface.keys.any(const {'jc', 'jmin', 'jmax', 's1', 's2', 'h1', 'h2', 'h3', 'h4'}.contains)) {
       throw WgError('This is an AmneziaWG file. TVflow works with standard WireGuard files only.');

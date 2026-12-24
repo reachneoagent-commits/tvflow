@@ -1,5 +1,12 @@
 # Changelog
 
+## TVflow 1.4.3
+
+### Fixed
+- Mac: "Choose a file" works in Settings > VPN. The app lacked a permission, so the file window never opened. The same fault stopped choosing a playlist file, a subtitle file and the sync folder.
+- Settings > VPN > Paste: on a Mac you can also copy the file itself in Finder and paste it. When something else was copied, the message says what to copy.
+- WireGuard files saved as UTF-16 by Windows programs are read.
+
 ## TVflow 1.4.2
 
 ### Fixed

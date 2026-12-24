@@ -44,22 +44,41 @@ class _VpnSettingsPaneState extends State<VpnSettingsPane> {
       final path = f?.path;
       if (path == null) return;
       final file = File(path);
-      if (await file.length() > 64 * 1024) throw WgError('This is not a WireGuard file.');
-      await _save(await file.readAsString(), file.uri.pathSegments.last);
+      await _save(await WgConfig.read(file), file.uri.pathSegments.last);
     } on WgError catch (e) {
       if (mounted) toast(context, e.message, error: true);
-    } catch (_) {
+    } catch (e) {
+      debugPrint('WireGuard file: $e');
       if (mounted) {
         toast(context, isTv ? 'This TV has no file browser. Use "Send it from your phone" instead.' : 'The file could not be read.', error: true);
       }
     }
   }
 
+  /// Takes the text of the file or, on a Mac, the file itself when that was copied in Finder.
   Future<void> _paste() async {
-    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    var text = '', name = '';
+    try {
+      final path = Platform.isMacOS ? await const MethodChannel('tvflow/clipboard').invokeMethod<String>('file') : null;
+      if (path != null) {
+        text = await WgConfig.read(File(path));
+        name = Uri.file(path).pathSegments.last;
+      } else {
+        text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+      }
+    } on WgError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+      return;
+    } catch (e) {
+      debugPrint('WireGuard paste: $e');
+      if (mounted) toast(context, 'The copied file could not be read. Use "Choose a file" instead.', error: true);
+      return;
+    }
     if (!mounted) return;
-    if (text.trim().isEmpty) return toast(context, 'Copy the text of your WireGuard file first.', error: true);
-    await _save(text, '');
+    if (name.isEmpty && !text.toLowerCase().contains('[interface]')) {
+      return toast(context, 'What you copied is not a WireGuard file. Open the file, copy all of its text from [Interface] to the end, then paste again.', error: true);
+    }
+    await _save(text, name);
   }
 
   Future<void> _switch(bool on) async {
@@ -153,7 +172,7 @@ class _VpnSettingsPaneState extends State<VpnSettingsPane> {
                   onTap: () => Navigator.of(context).push(fadeRoute(const PhoneSetupScreen(vpn: true))),
                 ),
               SettingsRow(icon: LucideIcons.fileUp, title: c == null ? 'Choose a file' : 'Choose another file', subtitle: 'Usually ends in .conf', onTap: _file),
-              if (!isTv) SettingsRow(icon: LucideIcons.clipboardPaste, title: 'Paste', subtitle: 'Copy the text of the WireGuard file first', onTap: _paste),
+              if (!isTv) SettingsRow(icon: LucideIcons.clipboardPaste, title: 'Paste', subtitle: Platform.isMacOS ? 'Copy the WireGuard file, or its text, first' : 'Copy the text of the WireGuard file first', onTap: _paste),
               if (c != null) SettingsRow(icon: LucideIcons.trash2, title: 'Remove', danger: true, onTap: _remove),
             ]),
           ],
