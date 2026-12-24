@@ -347,9 +347,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       ? state.repo.removeWatch(it.sourceId, 'movie', it.id)
       : state.repo.removeSeriesWatch(it.sourceId, it.id);
 
-  Future<void> _toggleFav(ItemView it) async {
-    await state.repo.toggleFavorite(it.sourceId, it.type, it.id);
-  }
+  Future<void> _toggleFav(ItemView it) => toggleFavorite(context, it);
 
   void _open(ItemView it) {
     final pane = isLive && preview ? previewKey.currentState : null;
@@ -639,7 +637,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 11),
         tooltip: 'Favourites only',
         onTap: () => _setQuery(query.copyWith(favoritesOnly: !query.favoritesOnly)),
-        child: query.favoritesOnly ? const FilledHeart(size: 20) : const Icon(LucideIcons.heart),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          query.favoritesOnly ? const FilledHeart(size: 20) : const Icon(LucideIcons.heart),
+          // A TV shows no tooltip, and a bare heart looks like "add to favourites".
+          if (isTv) ...[const SizedBox(width: 5), const Text('Only favourites')],
+        ]),
       ),
       if (isLive)
         OutlineBox(
@@ -858,7 +860,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     : filtered
                         ? 'No results'
                         : 'No $_noun in this playlist',
-                message: query.favoritesOnly ? 'Click ♥ on any ${typeNoun(type)} to add it here.' : null,
+                message: query.favoritesOnly ? favoriteHint(type) : null,
               );
             },
           );

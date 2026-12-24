@@ -1,5 +1,11 @@
 # Changelog
 
+## TVflow 1.4.2
+
+### Fixed
+- Android TV, Fire TV: every channel row has a heart you can reach. Press Right on a channel, then OK. A message confirms it, and the channel appears on Home. Before, only the ☰ button could do this.
+- The heart at the top of a page only filters the list. On a TV it now says "Only favourites".
+
 ## TVflow 1.4.1
 
 ### Fixed

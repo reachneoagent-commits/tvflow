@@ -191,7 +191,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: PosterCard(
               item: it,
               onTap: () => openItem(context, it),
-              onFavorite: () => state.repo.toggleFavorite(it.sourceId, it.type, it.id),
+              onFavorite: () => toggleFavorite(context, it),
               onMenu: (pos) => showItemMenu(context, it, pos, onOpen: () => openItem(context, it), openLabel: 'Show details'),
             ),
           ),
@@ -332,8 +332,8 @@ class _EmptyHome extends StatelessWidget {
     final state = AppScope.of(context);
     return _Illustrated(
       title: 'Your home fills up as you watch',
-      message: 'Start watching something and it shows up under Continue watching. Tap the heart on a channel, movie or '
-          'TV show and it is kept here, so you never have to hunt for it again.',
+      message: 'Start watching something and it shows up under Continue watching. ${isTv ? 'Choose the ♥ next to a channel, or on a movie or TV show,' : 'Tap the heart on a channel, movie or TV show'} '
+          'and it is kept here, so you never have to hunt for it again.',
       actions: [
         PrimaryButton(label: 'Browse Live TV', icon: LucideIcons.tv, onPressed: () => state.go(MainTab.live)),
         GhostButton(label: 'Movies', icon: LucideIcons.clapperboard, onPressed: () => state.go(MainTab.movies)),
