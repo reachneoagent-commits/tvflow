@@ -51,3 +51,7 @@ flutter:
         - asset: assets/fonts/RobotoCondensed.ttf
   assets:
     - assets/brand/logo.png
+
+dependency_overrides:
+  # 6.3.35 needs the Android build's built-in Kotlin, which this project has switched off.
+  url_launcher_android: 6.3.33
