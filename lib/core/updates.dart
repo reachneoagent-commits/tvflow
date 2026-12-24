@@ -14,6 +14,10 @@ import 'package:path_provider/path_provider.dart';
 const _repo = 'reachneoagent-commits/tvflow';
 const releasesPage = 'https://github.com/$_repo/releases/latest';
 
+/// Android (phones, Android TV, Fire TV) can download and install a newer version itself.
+@visibleForTesting
+bool installsUpdates = Platform.isAndroid;
+
 class UpdateInfo {
   UpdateInfo({required this.current, required this.latest, required this.newer, this.apkUrl, this.sumsUrl, this.notes = ''});
   final String current;
@@ -27,8 +31,9 @@ class UpdateInfo {
 
   String get apkName => apkNameFor(latest);
 
-  /// Android (phones, Android TV, Fire TV) can download and install a newer version itself.
-  bool get canSelfUpdate => Platform.isAndroid && newer && apkUrl != null && sumsUrl != null;
+  /// Offered in a pop-up inside TVflow. Elsewhere the FlowApps Launcher or the download page is used.
+  bool get inApp => installsUpdates && newer;
+  bool get canSelfUpdate => inApp && apkUrl != null && sumsUrl != null;
 }
 
 /// Copies up to 1.2.0 look for `tvflow-<version>-android.apk`. They were signed with a key that was lost, so Android

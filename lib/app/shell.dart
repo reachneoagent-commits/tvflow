@@ -61,6 +61,7 @@ class _ShellState extends State<Shell> {
 
   late final AppLifecycleListener _lifecycle;
   DateTime? _checked;
+  bool _offering = false;
 
   Future<void> _checkForUpdate([int tries = 3]) async {
     final last = _checked;
@@ -74,11 +75,12 @@ class _ShellState extends State<Shell> {
     }
     _checked = DateTime.now();
     if (!u.newer) return;
-    // Never interrupt playback or another pop-up.
-    if (u.canSelfUpdate && (ModalRoute.of(context)?.isCurrent ?? false)) {
-      showUpdateDialog(context, u);
-    } else {
-      toast(context, 'TVflow ${u.latest} is available. See Settings > About to ${u.canSelfUpdate ? 'install' : 'download'} it.');
+    if (!u.inApp) {
+      toast(context, 'TVflow ${u.latest} is available. See Settings > About to download it.');
+    } else if (u.canSelfUpdate && !_offering) {
+      _offering = true;
+      await offerUpdate(context, u);
+      _offering = false;
     }
   }
 

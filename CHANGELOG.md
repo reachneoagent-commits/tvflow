@@ -1,5 +1,11 @@
 # Changelog
 
+## TVflow 1.4.1
+
+### Fixed
+- Android TV, Fire TV and Android phones: an update is always offered in a pop-up with Update and Cancel. If a video or another page is open, the pop-up waits until you are back, instead of showing a short message.
+- Settings > About on these devices opens the same pop-up, and never the download page.
+
 ## TVflow 1.4.0
 
 ### Added: optional VPN (Mac, Windows, Android, Android TV, Fire TV)
