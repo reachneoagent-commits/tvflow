@@ -37,7 +37,7 @@ class ChannelCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final prog = now;
-    return Pressable(
+    final row = Pressable(
       onTap: onTap,
       onDoubleTap: onDoubleTap,
       onFocusChange: onFocusChange,
@@ -79,10 +79,7 @@ class ChannelCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Icon(LucideIcons.history, size: 15, color: p.ink3),
                 )),
-          if (isTv) ...[
-            // A remote gets one stop per row: OK plays, Menu opens the options.
-            if (item.isFavorite) Padding(padding: const EdgeInsets.only(left: 6), child: Icon(LucideIcons.heart, size: 18, color: p.live)),
-          ] else ...[
+          if (!isTv) ...[
           if (selected && onPlay != null)
             IconBtn(LucideIcons.circlePlay, size: 24, pad: 5, tooltip: 'Watch live', onTap: onPlay),
           IconBtn(LucideIcons.heart,
@@ -102,6 +99,22 @@ class ChannelCard extends StatelessWidget {
         ]),
       ),
     );
+    if (!isTv) return row;
+    // With a remote: OK plays, Right then OK adds to favourites, Menu opens the other options.
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: row),
+      const SizedBox(width: 6),
+      Center(
+        child: IconBtn(LucideIcons.heart,
+            size: 22,
+            pad: 9,
+            filled: item.isFavorite,
+            color: item.isFavorite ? p.live : p.ink3,
+            onTap: onFavorite,
+            tooltip: item.isFavorite ? 'Remove from favourites' : 'Add to favourites'),
+      ),
+      const SizedBox(width: 4),
+    ]);
   }
 }
 

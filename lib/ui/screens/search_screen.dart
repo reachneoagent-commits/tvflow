@@ -198,7 +198,7 @@ class _SearchScreenState extends State<SearchScreen> {
             itemCount: list.length,
             itemBuilder: (_, i) {
               final it = list[i];
-              void favorite() => state.repo.toggleFavorite(it.sourceId, it.type, it.id);
+              void favorite() => toggleFavorite(context, it);
               if (live) {
                 return ChannelCard(
                   item: it,

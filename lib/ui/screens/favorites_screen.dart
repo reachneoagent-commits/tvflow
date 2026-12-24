@@ -73,12 +73,12 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     return CustomScrollView(slivers: [
       SliverToBoxAdapter(child: PageHeader('Favourites', subtitle: state.activeSource?.name)),
       if (empty)
-        const SliverFillRemaining(
+        SliverFillRemaining(
           hasScrollBody: false,
           child: EmptyState(
             icon: LucideIcons.heart,
             title: 'No favourites yet',
-            message: 'Click ♥ on any channel, movie or series to keep it here.',
+            message: favoriteHint(null),
           ),
         ),
       for (final t in [ContentType.live, ContentType.movie, ContentType.series])
@@ -118,7 +118,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   item: it,
                   now: it.epgId == null ? null : nowPlaying[it.epgId],
                   onTap: () => openItem(context, it, channels: list),
-                  onFavorite: () => state.repo.toggleFavorite(it.sourceId, it.type, it.id),
+                  onFavorite: () => toggleFavorite(context, it),
                   onMenu: (pos) => showItemMenu(context, it, pos,
                       onOpen: () => openItem(context, it, channels: list), onGuide: () => openGuide(context, it)),
                 );
@@ -143,7 +143,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 return PosterCard(
                   item: it,
                   onTap: () => openItem(context, it),
-                  onFavorite: () => state.repo.toggleFavorite(it.sourceId, it.type, it.id),
+                  onFavorite: () => toggleFavorite(context, it),
                   onMenu: (pos) => showItemMenu(context, it, pos, onOpen: () => openItem(context, it), openLabel: 'Show details'),
                 );
               },

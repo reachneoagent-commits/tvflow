@@ -14,6 +14,23 @@ String typeNoun(ContentType t) => switch (t) {
       ContentType.series => 'series',
     };
 
+/// How to add one, for empty favourites pages.
+String favoriteHint(ContentType? t) => !isTv
+    ? 'Click ♥ on any ${t == null ? 'channel, movie or series' : typeNoun(t)} to add it here.'
+    : t == ContentType.live
+        ? 'Go to a channel, press Right, then OK on its ♥.'
+        : t == null
+            ? 'Channels: press Right, then OK on the ♥. Movies and series: open one and choose ♥.'
+            : 'Open a ${typeNoun(t)} and choose ♥, or press the ☰ button on it.';
+
+/// Adds to or removes from favourites. On a TV it also says so: the heart is small from the sofa.
+Future<void> toggleFavorite(BuildContext context, ItemView item) async {
+  final added = await AppScope.read(context).repo.toggleFavorite(item.sourceId, item.type, item.id);
+  if (isTv && context.mounted) {
+    toast(context, added ? '"${item.name}" is in your favourites, on the Home page.' : '"${item.name}" is no longer a favourite.');
+  }
+}
+
 /// Context menu for a channel / movie / series.
 Future<void> showItemMenu(
   BuildContext context,
@@ -45,7 +62,7 @@ Future<void> showItemMenu(
     case 'open':
       onOpen?.call();
     case 'fav':
-      await state.repo.toggleFavorite(item.sourceId, item.type, item.id);
+      await toggleFavorite(context, item);
     case 'group':
       await showGroupPicker(context, item);
     case 'guide':
