@@ -24,6 +24,9 @@ class MainActivity : FlutterActivity() {
                     pm.hasSystemFeature("android.software.leanback") ||
                     pm.hasSystemFeature("amazon.hardware.fire_tv")
                 result.success(tv)
+            } else if (call.method == "libraryDir") {
+                // Where the VPN engine is; see lib/vpn/vpn_service.dart.
+                result.success(applicationInfo.nativeLibraryDir)
             } else if (call.method == "canInstall") {
                 result.success(Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())
             } else if (call.method == "openInstallSettings") {

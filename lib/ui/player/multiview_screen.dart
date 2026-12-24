@@ -14,6 +14,7 @@ import '../../state/app_state.dart';
 import '../account_info.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../../vpn/vpn_service.dart';
 
 /// Watch several live channels at once. One tile has the sound (the selected
 /// one); the others are muted. The grid size and the channels are remembered.
@@ -194,6 +195,7 @@ class _MultiViewScreenState extends State<MultiViewScreen> {
         await native.setProperty('network-timeout', '20');
         await native.setProperty('cache-secs', '8');
       }
+      await VpnService.instance.routePlayer(t.player!, url);
       await t.player!.setVolume(0);
       await t.player!.open(Media(url, httpHeaders: {'User-Agent': state.userAgent}));
       t.loading = false;

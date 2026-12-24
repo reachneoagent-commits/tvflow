@@ -40,6 +40,7 @@ The app checks GitHub for a newer version (Settings > About). On Android, Androi
 - Sync favorites, groups and history between your devices through a shared folder
 - OpenSubtitles search and auto-skip of intros and credits
 - Cast to Chromecast, smart TVs (DLNA), Roku and AirPlay devices
+- Optional VPN: add your own WireGuard file in Settings > VPN and switch it on or off. Only TVflow uses it (Mac, Windows, Android, Fire TV)
 - Built for the remote: full D-pad navigation on TV devices
 
 ## Your data
@@ -51,10 +52,15 @@ Playlists, logins and history stay on your device. Nothing is uploaded, and ther
 Requires [Flutter](https://flutter.dev).
 
     flutter pub get
+    tool/build_vpn.sh macos            # or: android. The VPN; needs Go. Without it the app runs, without a VPN
     flutter build macos --release      # or: windows, apk
+
+The VPN engine is in `vpn/` (Go). `vpn/cmd/testserver` runs a WireGuard server for trying it.
 
 The Roku app is in `roku/` (BrightScript). Brand and UI guidelines are in `brand/`.
 
 ## Releases and versions
 
 The version comes from `pubspec.yaml` and is shown in Settings > About. Each release is tagged `vX.Y.Z`.
+
+Before publishing Android, run `tool/check_apk.sh <new.apk> <previous.apk>`: it stops when installed copies could not update themselves to it.

@@ -10,6 +10,8 @@ import '../../data/database/schema.dart';
 import '../../data/sources/models.dart';
 import '../../data/sources/playlist_file.dart';
 import '../../state/app_state.dart';
+import '../../vpn/vpn_service.dart';
+import '../../vpn/wg_config.dart';
 import '../theme.dart';
 import 'detail_common.dart';
 
@@ -17,11 +19,14 @@ import 'detail_common.dart';
 /// the playlist is entered there instead of being typed with the remote: an M3U link, an Xtream
 /// Codes login, a Stalker portal or a playlist file.
 class PhoneSetupScreen extends StatefulWidget {
-  const PhoneSetupScreen({super.key, this.edit, this.initialKind = SourceKind.m3u});
+  const PhoneSetupScreen({super.key, this.edit, this.initialKind = SourceKind.m3u, this.vpn = false});
 
   /// The playlist being changed, or null to add a new one.
   final Source? edit;
   final SourceKind initialKind;
+
+  /// Asks for a WireGuard file for Settings > VPN instead of a playlist.
+  final bool vpn;
   @override
   State<PhoneSetupScreen> createState() => _PhoneSetupScreenState();
 }
@@ -87,7 +92,7 @@ class _PhoneSetupScreenState extends State<PhoneSetupScreen> {
         }
         f = Uri.splitQueryString(await utf8.decoder.bind(req).join());
         await _respond(req, await _add(f));
-      } else if (req.method == 'POST' && req.uri.path == '/file') {
+      } else if (req.method == 'POST' && req.uri.path == '/file' && !widget.vpn) {
         f = {...req.uri.queryParameters, 'kind': SourceKind.file.key};
         await _respond(req, await _addFile(req, f));
       } else {
@@ -149,6 +154,7 @@ class _PhoneSetupScreenState extends State<PhoneSetupScreen> {
   Future<String> _add(Map<String, String> f) async {
     final no = _refuse(f);
     if (no != null) return no;
+    if (widget.vpn) return _addVpn(f);
     final kind = SourceKind.of(f['kind'] ?? SourceKind.m3u.key);
     String v(String k) => (f[k] ?? '').trim();
     switch (kind) {
@@ -166,6 +172,25 @@ class _PhoneSetupScreenState extends State<PhoneSetupScreen> {
         return _fail('Choose a playlist file first.', f);
     }
     return _save(kind, f);
+  }
+
+  Future<String> _addVpn(Map<String, String> f) async {
+    try {
+      final name = (f['file'] ?? '').trim();
+      await VpnService.instance.setConfig(f['conf'] ?? '', name: name);
+      _finish(name.isEmpty ? 'WireGuard file' : name);
+      return _page('<p class="ok">Saved. ${VpnService.instance.enabled ? 'TVflow is connecting with it.' : 'Switch the VPN on in TVflow: Settings, VPN.'} You can close this page.</p>');
+    } on WgError catch (e) {
+      return _fail(e.message, f);
+    }
+  }
+
+  void _finish(String name, [Object? result]) {
+    if (!mounted) return;
+    setState(() => _added = name);
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted) Navigator.of(context).pop(result);
+    });
   }
 
   Future<String> _save(SourceKind kind, Map<String, String> f, {String? filePath}) async {
@@ -202,18 +227,33 @@ class _PhoneSetupScreenState extends State<PhoneSetupScreen> {
       mac: mac,
     );
     await state.sourceSaved(s, edited: widget.edit);
-    if (mounted) {
-      setState(() => _added = s.name);
-      Future.delayed(const Duration(seconds: 2), () {
-        if (mounted) Navigator.of(context).pop(s);
-      });
-    }
+    _finish(s.name, s);
     return _page('<p class="ok">Saved "${_esc(s.name)}". It is loading on your TV. You can close this page.</p>');
   }
 
   static String _esc(String s) => const HtmlEscape(HtmlEscapeMode.attribute).convert(s);
 
+  String _vpnForm(Map<String, String> f) => '''
+<form method="post" action="/add" id="f">
+  <label>Code shown on the TV</label>
+  <input name="pin" inputmode="numeric" autocomplete="off" placeholder="4-digit code" value="${_esc(f['pin'] ?? '')}" required>
+  <label>WireGuard file (.conf)</label><input type="file" id="file">
+  <label>or paste its text</label>
+  <textarea name="conf" rows="9" placeholder="[Interface]" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required>${_esc(f['conf'] ?? '')}</textarea>
+  <input type="hidden" name="file" value="${_esc(f['file'] ?? '')}">
+  <button type="submit" id="go">Send to TVflow</button>
+</form>
+<script>
+var f=document.getElementById('f');
+document.getElementById('file').addEventListener('change',function(e){
+  var x=e.target.files[0];if(!x)return;
+  if(x.size>65536){alert('This is not a WireGuard file.');return}
+  x.text().then(function(t){f.elements['conf'].value=t;f.elements['file'].value=x.name});
+});
+</script>''';
+
   String _formBody([Map<String, String> f = const {}]) {
+    if (widget.vpn) return _vpnForm(f);
     final kind = f['kind'] ?? widget.initialKind.key;
     String v(String k) => _esc(f[k] ?? '');
     String tab(SourceKind k, String label) =>
@@ -277,7 +317,7 @@ button{margin-top:24px;width:100%;padding:16px;border:0;border-radius:14px;backg
 .tab input:focus-visible+span{outline:3px solid #fff}
 .err{background:#3a1519;border:1px solid #7a2a31;padding:12px;border-radius:10px}
 .ok{background:#0f3a2b;border:1px solid #1f7a55;padding:14px;border-radius:10px;font-size:18px}
-</style></head><body><h1>${widget.edit == null ? 'Add a playlist to TVflow' : 'Edit playlist'}</h1>$body</body></html>''';
+</style></head><body><h1>${widget.vpn ? 'Add a VPN to TVflow' : widget.edit == null ? 'Add a playlist to TVflow' : 'Edit playlist'}</h1>$body</body></html>''';
 
   @override
   Widget build(BuildContext context) {
@@ -300,8 +340,8 @@ button{margin-top:24px;width:100%;padding:16px;border:0;border-radius:14px;backg
                           Text('"$_added" saved', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
                         ])
                       : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                          const Text('Send your playlist from your phone',
-                              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+                          Text(widget.vpn ? 'Send your WireGuard file from your phone' : 'Send your playlist from your phone',
+                              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
                           const SizedBox(height: 18),
                           _step(p, '1', 'Connect your phone to the same Wi-Fi as this TV.'),
                           _step(p, '2', 'Open your phone\'s browser and go to:'),
@@ -318,7 +358,7 @@ button{margin-top:24px;width:100%;padding:16px;border:0;border-radius:14px;backg
                               child: Text('Other addresses to try: ${_addresses.skip(1).map((a) => 'http://$a:$_port').join('   ')}',
                                   style: TextStyle(color: p.ink3)),
                             ),
-                          _step(p, '3', 'Type this code, fill in your playlist, and tap Send:'),
+                          _step(p, '3', widget.vpn ? 'Type this code, choose your WireGuard file, and tap Send:' : 'Type this code, fill in your playlist, and tap Send:'),
                           Padding(
                             padding: const EdgeInsets.fromLTRB(32, 4, 0, 0),
                             child: Text(_pin, style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800, letterSpacing: 6)),

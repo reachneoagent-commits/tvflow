@@ -17,7 +17,21 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: vpn/go.sum
+      - name: Test the VPN engine
+        working-directory: vpn
+        run: go test -short -timeout 5m ./...
       - run: flutter build windows --release
+      # -H windowsgui: no console window next to the app.
+      - name: Add the VPN engine
+        working-directory: vpn
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: go build -trimpath -ldflags "-s -w -H windowsgui" -o ../build/windows/x64/runner/Release/tvflow-vpn.exe .
       - name: Package
         shell: pwsh
         run: |

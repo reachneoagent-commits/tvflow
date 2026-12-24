@@ -16,6 +16,7 @@ import '../data/services/metadata.dart';
 import '../data/services/secrets.dart';
 import '../data/sources/models.dart';
 import '../data/sync/sync_engine.dart';
+import '../vpn/vpn_service.dart';
 
 enum MainTab { live, series, movies, search, menu, home, favorites, history }
 
@@ -161,6 +162,8 @@ class AppState extends ChangeNotifier {
     final repo = Repository(db, hlc);
     final secrets = SecretsStore(paths.secrets);
     await secrets.load();
+    // Before anything is loaded from the internet.
+    await VpnService.instance.init(secrets, on: device.data['vpn'] == true, remember: (on) => device.set('vpn', on ? true : null));
     late AppState s;
     final catalog = CatalogService(repo, userAgent: () => s.userAgent);
     s = AppState._(

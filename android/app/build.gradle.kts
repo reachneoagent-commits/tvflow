@@ -38,6 +38,13 @@ android {
         versionName = flutter.versionName
     }
 
+    // The VPN engine is a program: Android can only start it when the libraries are unpacked at install.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     signingConfigs {
         create("release") {
             if (keystoreFile.exists()) {

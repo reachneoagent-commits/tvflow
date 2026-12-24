@@ -21,6 +21,7 @@ import '../ui/screens/settings/settings_screen.dart';
 import '../ui/theme.dart';
 import '../ui/update_dialog.dart';
 import '../ui/widgets.dart';
+import '../vpn/vpn_service.dart';
 
 /// Height of the top bar. The window's traffic lights sit at its left end.
 const double kTopBarHeight = 56;
@@ -46,6 +47,7 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    VpnService.instance.addListener(_vpnChanged);
     // One quiet check a few seconds after launch; tells the user only when a newer version exists.
     Future.delayed(const Duration(seconds: 6), () async {
       final u = await UpdateChecker.check();
@@ -57,6 +59,23 @@ class _ShellState extends State<Shell> {
         toast(context, 'TVflow ${u.latest} is available. See Settings > About to ${u.canSelfUpdate ? 'install' : 'download'} it.');
       }
     });
+  }
+
+  VpnStatus _vpn = VpnService.instance.status;
+
+  /// Says so when the VPN drops, and when it is back.
+  void _vpnChanged() {
+    final was = _vpn;
+    _vpn = VpnService.instance.status;
+    if (!mounted || was == _vpn) return;
+    if (_vpn == VpnStatus.lost) toast(context, 'The VPN is not connected. Nothing loads until it is back, or you switch it off in Settings > VPN.', error: true);
+    if (was == VpnStatus.lost && _vpn == VpnStatus.connected) toast(context, 'The VPN is connected again.');
+  }
+
+  @override
+  void dispose() {
+    VpnService.instance.removeListener(_vpnChanged);
+    super.dispose();
   }
 
   /// Remote Back: first from the page to the menu bar, then to Home, and only then out of the app.
