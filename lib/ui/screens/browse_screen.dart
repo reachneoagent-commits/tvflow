@@ -188,6 +188,17 @@ class _BrowseScreenState extends State<BrowseScreen> {
     });
   }
 
+  /// OK on a category: go to its titles, once they are on screen.
+  Future<void> _tvEnter(String? id) async {
+    if (q!.categoryId != id) {
+      q = q!.copyWith(categoryId: id);
+      await _load(reset: true);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    final rail = _railNodes[id ?? ''];
+    if (mounted && rail != null && rail.hasPrimaryFocus) tvMove(TraversalDirection.right);
+  }
+
   void _onRevision() {
     if (!mounted || q == null) return;
     _stale.add(state.lastChange);
@@ -674,7 +685,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       margin: const EdgeInsets.only(right: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (!isTv) ...[_searchField(), const SizedBox(height: 10)],
-        Expanded(child: _categoryList()),
+        Expanded(child: TvEntryScope(current: () => _railNodes[q?.categoryId ?? ''], child: _categoryList())),
       ]),
     );
   }
@@ -694,10 +705,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
         onFocusChange: isTv ? (f) { if (f) _tvPick(id); } : null,
         onTap: () {
           _pickTimer?.cancel();
+          if (isTv) {
+            _tvEnter(id);
+            return;
+          }
           _setQuery(query.copyWith(categoryId: id));
           afterPick?.call();
-          // OK on a category: go to its titles.
-          if (isTv) tvMove(TraversalDirection.right);
         },
         radius: 8,
         child: Container(

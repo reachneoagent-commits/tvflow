@@ -1,10 +1,14 @@
+import 'dart:io';
+
 import '../../core/platform.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/database/schema.dart';
+import '../../data/sources/m3u_parser.dart' show detectXtream;
 import '../../data/sources/models.dart';
+import '../../data/sources/playlist_file.dart';
 import '../../state/app_state.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -47,9 +51,34 @@ class _AddSourceScreenState extends State<AddSourceScreen> {
       pass.text = e.password ?? '';
       mac.text = e.mac ?? '';
       filePath = e.filePath;
-    } else {
-      mac.text = '00:1A:79:';
     }
+    if (mac.text.isEmpty) mac.text = '00:1A:79:';
+  }
+
+  /// Switches the type, carrying over what is already known: an Xtream provider's M3U link holds
+  /// the server, username and password, and the other way round.
+  void _setKind(SourceKind k) {
+    if (k == kind) return;
+    final link = detectXtream(url.text);
+    if (k == SourceKind.xtream && link != null && server.text.trim().isEmpty) {
+      server.text = link.server;
+      user.text = link.username;
+      pass.text = link.password;
+    }
+    if (k == SourceKind.m3u && url.text.trim().isEmpty && kind == SourceKind.xtream &&
+        server.text.trim().isNotEmpty && user.text.trim().isNotEmpty) {
+      final s = server.text.trim();
+      url.text = Uri.parse(s.contains('://') ? s : 'http://$s').replace(path: '/get.php', queryParameters: {
+        'username': user.text.trim(),
+        'password': pass.text,
+        'type': 'm3u_plus',
+        'output': 'ts',
+      }).toString();
+    }
+    setState(() {
+      kind = k;
+      error = null;
+    });
   }
 
   @override
@@ -90,12 +119,34 @@ class _AddSourceScreenState extends State<AddSourceScreen> {
   }
 
   Future<void> _pickFile() async {
-    final f = await FilePicker.pickFile(
-      dialogTitle: 'Choose a playlist',
-      type: FileType.custom,
-      allowedExtensions: ['m3u', 'm3u8', 'txt'],
-    );
-    if (f?.path != null) setState(() => filePath = f!.path);
+    try {
+      final f = await FilePicker.pickFile(
+        dialogTitle: 'Choose a playlist',
+        // Android greys out playlists when asked for them by extension, so it shows every file.
+        type: Platform.isAndroid ? FileType.any : FileType.custom,
+        allowedExtensions: Platform.isAndroid ? null : ['m3u', 'm3u8', 'txt'],
+      );
+      final path = f?.path;
+      if (path == null) return;
+      // Android hands over a temporary copy that it may delete: keep our own.
+      final kept = Platform.isAndroid ? await keepPlaylistFile(File(path)) : path;
+      if (mounted) {
+        setState(() {
+          filePath = kept;
+          error = null;
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => error = isTv
+          ? 'This TV has no file browser. Use "Send it from your phone" instead.'
+          : 'The file could not be opened. Try again, or move it to another folder.');
+    }
+  }
+
+  Future<void> _fromPhone() async {
+    final done = await Navigator.of(context).push(fadeRoute(PhoneSetupScreen(edit: widget.edit, initialKind: kind)));
+    if (done != null && mounted) Navigator.pop(context, done);
   }
 
   Future<void> _save() async {
@@ -135,7 +186,7 @@ class _AddSourceScreenState extends State<AddSourceScreen> {
       password: kind == SourceKind.xtream ? pass.text : null,
       mac: kind == SourceKind.stalker ? mac.text.trim() : null,
     );
-    await state.sourceSaved(s);
+    await state.sourceSaved(s, edited: widget.edit);
     if (!mounted) return;
     toast(context, widget.edit == null ? '"${s.name}" added. Loading content…' : '"${s.name}" saved. Reloading…');
     Navigator.pop(context, s);
@@ -160,17 +211,14 @@ class _AddSourceScreenState extends State<AddSourceScreen> {
                         style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 8),
                     Text('Your playlists and credentials stay on this $deviceName.', style: TextStyle(color: p.ink2)),
-                    if (isTv && !editing) ...[
+                    if (isTv) ...[
                       const SizedBox(height: 16),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: GhostButton(
-                          label: 'Paste from your phone instead',
+                          label: 'Send it from your phone',
                           icon: LucideIcons.smartphone,
-                          onPressed: () async {
-                            final added = await Navigator.of(context).push(fadeRoute(const PhoneSetupScreen()));
-                            if (added != null && context.mounted) Navigator.pop(context, added);
-                          },
+                          onPressed: _fromPhone,
                         ),
                       ),
                     ],
@@ -180,10 +228,7 @@ class _AddSourceScreenState extends State<AddSourceScreen> {
                       labels: const ['M3U URL', 'Xtream Codes', 'Stalker', 'Local file'],
                       selected: kind,
                       check: false,
-                      onChanged: editing ? (_) {} : (k) => setState(() {
-                            kind = k;
-                            error = null;
-                          }),
+                      onChanged: _setKind,
                     ),
                     const SizedBox(height: 24),
                     _field(name, 'Name', hint: 'Optional — e.g. My provider'),

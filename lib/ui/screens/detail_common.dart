@@ -98,8 +98,10 @@ class DetailHeader extends StatelessWidget {
     ]);
     return Stack(children: [
       if (art != null)
+        // Clipped: the blur spreads past its box and covered the season buttons below.
         Positioned.fill(
-          child: ShaderMask(
+          child: ClipRect(
+              child: ShaderMask(
             shaderCallback: (r) => LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
@@ -113,7 +115,7 @@ class DetailHeader extends StatelessWidget {
                     imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40, tileMode: TileMode.clamp),
                     child: NetImage(item.icon, fit: BoxFit.cover, cacheWidth: 300),
                   ),
-          ),
+          )),
         ),
       Padding(
         padding: compact ? const EdgeInsets.fromLTRB(16, 16, 16, 20) : const EdgeInsets.fromLTRB(36, 30, 36, 24),

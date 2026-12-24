@@ -6,15 +6,22 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../data/database/schema.dart';
 import '../../data/sources/models.dart';
+import '../../data/sources/playlist_file.dart';
 import '../../state/app_state.dart';
 import '../theme.dart';
 import 'detail_common.dart';
 
 /// "Add from your phone": the TV shows a web address and a code; the phone opens that page, and
-/// the playlist link is pasted there instead of being typed with the remote.
+/// the playlist is entered there instead of being typed with the remote: an M3U link, an Xtream
+/// Codes login, a Stalker portal or a playlist file.
 class PhoneSetupScreen extends StatefulWidget {
-  const PhoneSetupScreen({super.key});
+  const PhoneSetupScreen({super.key, this.edit, this.initialKind = SourceKind.m3u});
+
+  /// The playlist being changed, or null to add a new one.
+  final Source? edit;
+  final SourceKind initialKind;
   @override
   State<PhoneSetupScreen> createState() => _PhoneSetupScreenState();
 }
@@ -67,7 +74,10 @@ class _PhoneSetupScreenState extends State<PhoneSetupScreen> {
     }
   }
 
+  static const _maxFile = 200 * 1024 * 1024;
+
   Future<void> _handle(HttpRequest req) async {
+    Map<String, String> f = const {};
     try {
       if (req.method == 'POST' && req.uri.path == '/add') {
         if (req.contentLength > 65536) {
@@ -75,14 +85,16 @@ class _PhoneSetupScreenState extends State<PhoneSetupScreen> {
           await req.response.close();
           return;
         }
-        final body = await utf8.decoder.bind(req).join();
-        final f = Uri.splitQueryString(body);
+        f = Uri.splitQueryString(await utf8.decoder.bind(req).join());
         await _respond(req, await _add(f));
+      } else if (req.method == 'POST' && req.uri.path == '/file') {
+        f = {...req.uri.queryParameters, 'kind': SourceKind.file.key};
+        await _respond(req, await _addFile(req, f));
       } else {
-        await _respond(req, _form());
+        await _respond(req, _page(_formBody()));
       }
     } catch (e) {
-      await _respond(req, _page('<p class="err">Something went wrong: ${_esc('$e')}</p>${_formBody()}'));
+      await _respond(req, _page('<p class="err">Something went wrong: ${_esc('$e')}</p>${_formBody(f)}'));
     }
   }
 
@@ -92,54 +104,163 @@ class _PhoneSetupScreenState extends State<PhoneSetupScreen> {
     await req.response.close();
   }
 
-  Future<String> _add(Map<String, String> f) async {
+  /// Checks the code from the TV. Returns the page to show when it is wrong.
+  String? _refuse(Map<String, String> f) {
     if (_wrong >= 5) {
       return _page('<p class="err">Too many wrong codes. Close this page and open "Add from phone" on the TV again to get a new code.</p>');
     }
     if ((f['pin'] ?? '').trim() != _pin) {
       _wrong++;
-      return _page('<p class="err">That code is not right. Check the number on your TV.</p>${_formBody(name: f['name'], url: f['url'])}');
-    }
-    final url = (f['url'] ?? '').trim();
-    final name = (f['name'] ?? '').trim();
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      return _page('<p class="err">The link must start with http:// or https://</p>${_formBody(name: name, url: url)}');
+      return _fail('That code is not right. Check the number on your TV.', f);
     }
     if (!mounted) return _page('<p class="err">The TV screen was closed. Open Add from phone again.</p>');
+    return null;
+  }
+
+  String _fail(String message, Map<String, String> f) => _page('<p class="err">${_esc(message)}</p>${_formBody(f)}');
+
+  /// Receives a playlist file. The code is checked before anything is written.
+  Future<String> _addFile(HttpRequest req, Map<String, String> f) async {
+    final no = _refuse(f);
+    if (no != null) {
+      await req.drain<void>();
+      return no;
+    }
+    final tmp = File('${Directory.systemTemp.path}/tvflow-upload-$_port.m3u');
+    try {
+      final out = tmp.openWrite();
+      var size = 0;
+      try {
+        await for (final chunk in req) {
+          size += chunk.length;
+          if (size > _maxFile) throw 'the file is larger than 200 MB';
+          out.add(chunk);
+        }
+      } finally {
+        await out.close();
+      }
+      if (size == 0) return _fail('Choose a playlist file first.', f);
+      return await _save(SourceKind.file, f, filePath: await keepPlaylistFile(tmp, name: f['file']));
+    } finally {
+      if (tmp.existsSync()) tmp.deleteSync();
+    }
+  }
+
+  Future<String> _add(Map<String, String> f) async {
+    final no = _refuse(f);
+    if (no != null) return no;
+    final kind = SourceKind.of(f['kind'] ?? SourceKind.m3u.key);
+    String v(String k) => (f[k] ?? '').trim();
+    switch (kind) {
+      case SourceKind.m3u:
+        if (!v('url').startsWith('http://') && !v('url').startsWith('https://')) {
+          return _fail('The link must start with http:// or https://', f);
+        }
+      case SourceKind.xtream:
+        if (v('server').isEmpty || v('user').isEmpty || v('pass').isEmpty) {
+          return _fail('Server, username and password are required.', f);
+        }
+      case SourceKind.stalker:
+        if (v('portal').isEmpty || v('mac').isEmpty) return _fail('Portal address and MAC address are required.', f);
+      case SourceKind.file:
+        return _fail('Choose a playlist file first.', f);
+    }
+    return _save(kind, f);
+  }
+
+  Future<String> _save(SourceKind kind, Map<String, String> f, {String? filePath}) async {
+    if (!mounted) return _page('<p class="err">The TV screen was closed. Open Add from phone again.</p>');
     final state = AppScope.read(context);
-    final err = await state.catalog.validate(SourceKind.m3u, url: url);
+    String? v(String k, SourceKind only) => kind == only ? (f[k] ?? '').trim() : null;
+    final url = v('url', SourceKind.m3u);
+    final server = v('server', SourceKind.xtream) ?? v('portal', SourceKind.stalker);
+    final user = v('user', SourceKind.xtream), pass = v('pass', SourceKind.xtream);
+    final mac = v('mac', SourceKind.stalker);
+    final err = await state.catalog
+        .validate(kind, url: url, file: filePath, server: server, user: user, pass: pass, mac: mac);
     if (err != null) {
-      return _page('<p class="err">The TV could not load that playlist: ${_esc(err)}</p>${_formBody(name: name, url: url)}');
+      if (filePath != null) File(filePath).deleteSync();
+      return _fail('The TV could not load that playlist: $err', f);
+    }
+    var name = (f['name'] ?? '').trim();
+    if (name.isEmpty) name = widget.edit?.name ?? '';
+    if (name.isEmpty) {
+      final address = url ?? server ?? '';
+      name = kind == SourceKind.file
+          ? (f['file'] ?? '').replaceAll(RegExp(r'\.(m3u8?|txt)$', caseSensitive: false), '')
+          : Uri.tryParse(address.contains('://') ? address : 'http://$address')?.host ?? '';
     }
     final s = await state.repo.saveSource(
-      name: name.isEmpty ? Uri.tryParse(url)?.host ?? 'Playlist' : name,
-      kind: SourceKind.m3u,
+      id: widget.edit?.id,
+      name: name.isEmpty ? 'Playlist' : name,
+      kind: kind,
       url: url,
+      filePath: filePath,
+      server: server,
+      username: user,
+      password: pass,
+      mac: mac,
     );
-    await state.sourceSaved(s);
+    await state.sourceSaved(s, edited: widget.edit);
     if (mounted) {
       setState(() => _added = s.name);
       Future.delayed(const Duration(seconds: 2), () {
         if (mounted) Navigator.of(context).pop(s);
       });
     }
-    return _page('<p class="ok">Added "${_esc(s.name)}". It is loading on your TV. You can close this page.</p>');
+    return _page('<p class="ok">Saved "${_esc(s.name)}". It is loading on your TV. You can close this page.</p>');
   }
 
   static String _esc(String s) => const HtmlEscape(HtmlEscapeMode.attribute).convert(s);
 
-  String _form() => _page(_formBody());
-
-  String _formBody({String? name, String? url}) => '''
-<form method="post" action="/add">
+  String _formBody([Map<String, String> f = const {}]) {
+    final kind = f['kind'] ?? widget.initialKind.key;
+    String v(String k) => _esc(f[k] ?? '');
+    String tab(SourceKind k, String label) =>
+        '<label class="tab"><input type="radio" name="kind" value="${k.key}" ${kind == k.key ? 'checked' : ''}><span>$label</span></label>';
+    const plain = 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"';
+    return '''
+<form method="post" action="/add" id="f">
   <label>Code shown on the TV</label>
-  <input name="pin" inputmode="numeric" autocomplete="off" placeholder="4-digit code" required>
+  <input name="pin" inputmode="numeric" autocomplete="off" placeholder="4-digit code" value="${v('pin')}" required>
   <label>Name (optional)</label>
-  <input name="name" value="${_esc(name ?? '')}" placeholder="e.g. Oct 29" autocomplete="off">
-  <label>Playlist link</label>
-  <textarea name="url" rows="5" placeholder="Paste the playlist link here" required autocapitalize="off" autocorrect="off" spellcheck="false">${_esc(url ?? '')}</textarea>
-  <button type="submit">Add to TVflow</button>
-</form>''';
+  <input name="name" value="${_esc(f['name'] ?? widget.edit?.name ?? '')}" placeholder="e.g. My provider" autocomplete="off">
+  <div class="tabs">${tab(SourceKind.m3u, 'M3U link')}${tab(SourceKind.xtream, 'Xtream')}${tab(SourceKind.stalker, 'Stalker')}${tab(SourceKind.file, 'File')}</div>
+  <div data-k="${SourceKind.m3u.key}">
+    <label>Playlist link</label>
+    <textarea name="url" rows="5" placeholder="Paste the playlist link here" $plain>${v('url')}</textarea>
+  </div>
+  <div data-k="${SourceKind.xtream.key}">
+    <label>Server</label><input name="server" value="${v('server')}" placeholder="http://provider.example:8080" $plain>
+    <label>Username</label><input name="user" value="${v('user')}" $plain>
+    <label>Password</label><input name="pass" value="${v('pass')}" $plain>
+  </div>
+  <div data-k="${SourceKind.stalker.key}">
+    <label>Portal address</label><input name="portal" value="${v('portal')}" placeholder="http://portal.example/c/" $plain>
+    <label>MAC address</label><input name="mac" value="${_esc(f['mac'] ?? '00:1A:79:')}" $plain>
+  </div>
+  <div data-k="${SourceKind.file.key}">
+    <label>Playlist file (.m3u or .m3u8)</label><input type="file" id="file">
+  </div>
+  <button type="submit" id="go">Send to TVflow</button>
+</form>
+<script>
+var f=document.getElementById('f'),go=document.getElementById('go');
+function kind(){return f.querySelector('input[name=kind]:checked').value}
+function show(){f.querySelectorAll('[data-k]').forEach(function(d){d.hidden=d.dataset.k!==kind()})}
+f.addEventListener('change',show);show();
+f.addEventListener('submit',function(e){
+  go.textContent='Checking...';
+  if(kind()!=='${SourceKind.file.key}')return;
+  e.preventDefault();
+  var x=document.getElementById('file').files[0];
+  if(!x){go.textContent='Send to TVflow';alert('Choose a playlist file first.');return}
+  var q=new URLSearchParams({pin:f.elements['pin'].value,name:f.elements['name'].value,file:x.name});
+  fetch('/file?'+q,{method:'POST',body:x}).then(function(r){return r.text()}).then(function(t){document.open();document.write(t);document.close()})
+    .catch(function(){go.textContent='Send to TVflow';alert('The TV did not answer. Check that both are on the same Wi-Fi.')});
+});
+</script>''';
+  }
 
   String _page(String body) => '''<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -150,9 +271,13 @@ h1{font-size:26px;margin:0 0 18px}
 label{display:block;margin:18px 0 6px;color:#B8C4C5;font-size:14px}
 input,textarea{width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:1px solid #294D53;background:#17272B;color:#fff;font-size:17px}
 button{margin-top:24px;width:100%;padding:16px;border:0;border-radius:14px;background:#F5C400;color:#080D0F;font-size:18px;font-weight:700}
+.tabs{display:flex;gap:6px;margin-top:22px}.tab{flex:1;margin:0}.tab input{position:absolute;opacity:0;width:1px;height:1px;padding:0}
+.tab span{display:block;text-align:center;padding:12px 4px;border-radius:12px;background:#17272B;border:1px solid #294D53;color:#fff;font-size:15px}
+.tab input:checked+span{background:#F5C400;color:#080D0F;border-color:#F5C400;font-weight:700}
+.tab input:focus-visible+span{outline:3px solid #fff}
 .err{background:#3a1519;border:1px solid #7a2a31;padding:12px;border-radius:10px}
 .ok{background:#0f3a2b;border:1px solid #1f7a55;padding:14px;border-radius:10px;font-size:18px}
-</style></head><body><h1>Add a playlist to TVflow</h1>$body</body></html>''';
+</style></head><body><h1>${widget.edit == null ? 'Add a playlist to TVflow' : 'Edit playlist'}</h1>$body</body></html>''';
 
   @override
   Widget build(BuildContext context) {
@@ -172,10 +297,10 @@ button{margin-top:24px;width:100%;padding:16px;border:0;border-radius:14px;backg
                       ? Column(mainAxisSize: MainAxisSize.min, children: [
                           Icon(LucideIcons.circleCheck, size: 56, color: p.accent),
                           const SizedBox(height: 16),
-                          Text('"$_added" added', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+                          Text('"$_added" saved', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
                         ])
                       : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                          const Text('Paste your playlist from your phone',
+                          const Text('Send your playlist from your phone',
                               style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
                           const SizedBox(height: 18),
                           _step(p, '1', 'Connect your phone to the same Wi-Fi as this TV.'),
@@ -193,7 +318,7 @@ button{margin-top:24px;width:100%;padding:16px;border:0;border-radius:14px;backg
                               child: Text('Other addresses to try: ${_addresses.skip(1).map((a) => 'http://$a:$_port').join('   ')}',
                                   style: TextStyle(color: p.ink3)),
                             ),
-                          _step(p, '3', 'Type this code, paste your link, and tap Add:'),
+                          _step(p, '3', 'Type this code, fill in your playlist, and tap Send:'),
                           Padding(
                             padding: const EdgeInsets.fromLTRB(32, 4, 0, 0),
                             child: Text(_pin, style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800, letterSpacing: 6)),
