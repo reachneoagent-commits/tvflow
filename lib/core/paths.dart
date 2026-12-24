@@ -26,5 +26,6 @@ class AppPaths {
   File get database => File(p.join(root.path, 'tvflow.sqlite'));
   File get secrets => File(p.join(root.path, 'secrets.json'));
   File get device => File(p.join(root.path, 'device.json'));
+  File get castDevices => File(p.join(root.path, 'cast_devices.json'));
   Directory get subtitles => Directory(p.join(root.path, 'subtitles'));
 }

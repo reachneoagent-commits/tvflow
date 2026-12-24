@@ -2,13 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:bonsoir/bonsoir.dart';
-import 'package:cast/device.dart' as gc;
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
-import 'package:xml/xml.dart';
 
 import 'cast_backends.dart';
+import 'cast_discovery.dart';
 
 /// What the player is showing right now, so the cast button knows what to send.
 class CastSource {
@@ -17,13 +14,12 @@ class CastSource {
   final String title;
   final String? subtitle;
   final bool isLive;
-  final Duration Function() position;
+  Duration Function() position;
 }
 
 enum CastStatus { idle, connecting, casting, error }
 
 /// Finds TVs on the local network and sends the playing stream to one of them.
-/// Chromecast and AirPlay are found with Bonjour (mDNS); smart TVs (DLNA) and Roku with SSDP.
 class CastService extends ChangeNotifier {
   CastService._();
   static final instance = CastService._();
@@ -39,12 +35,22 @@ class CastService extends ChangeNotifier {
   bool paused = false;
   Duration position = Duration.zero;
   Timer? _poll;
-  int _scanId = 0;
+
+  /// The search could not run because the system does not let the app use the local network.
+  bool blocked = false;
+
+  /// TVs found before, kept on this device so they are offered at once.
+  File? _file;
+  List<CastTarget> _known = [];
 
   bool get casting => status == CastStatus.casting || status == CastStatus.connecting;
 
   /// Called when casting ends on its own or by the user, with where the TV got to.
   void Function(Duration position)? onStopped;
+
+  /// Called before the TV opens the stream, so this device can let go of it first: many providers
+  /// allow one connection.
+  Future<void> Function()? onStarting;
 
   void setSource(CastSource? s) {
     source = s;
@@ -54,128 +60,58 @@ class CastService extends ChangeNotifier {
   // ---------------------------------------------------------------------------
   // Discovery
 
-  Future<void> scan({Duration timeout = const Duration(seconds: 6)}) async {
-    final id = ++_scanId;
+  /// Remembers found TVs in [file].
+  void init(File file) {
+    _file = file;
+    try {
+      _known = [for (final j in jsonDecode(file.readAsStringSync()) as List) ?CastTarget.fromJson(j)];
+    } catch (_) {}
+  }
+
+  Future<void> scan() async {
+    if (scanning) return;
     scanning = true;
-    devices.removeWhere((d) => d != target);
     notifyListeners();
+    final seen = <String>{};
     void add(CastTarget t) {
-      if (id != _scanId || devices.any((d) => d.id == t.id)) return;
-      devices.add(t);
+      seen.add(t.id);
+      final i = devices.indexWhere((d) => d.id == t.id);
+      if (i >= 0 && devices[i].name == t.name && devices[i].controlUrl == t.controlUrl) return;
+      i >= 0 ? devices[i] = t : devices.add(t);
+      _sort();
       notifyListeners();
     }
 
+    final search = CastDiscovery(add);
     await Future.wait([
-      _bonjour('_googlecast._tcp', (s, host) {
-        final name = s.attributes['fn'] ?? s.name;
-        add(CastTarget(
-          id: 'cc:${s.attributes['id'] ?? s.name}',
-          name: name,
-          kind: CastKind.chromecast,
-          host: host,
-          port: s.port,
-          chromecast: gc.CastDevice(serviceName: s.name, name: name, host: host, port: s.port, extras: s.attributes),
-        ));
-      }, timeout),
-      _bonjour('_airplay._tcp', (s, host) {
-        add(CastTarget(id: 'ap:${s.name}', name: s.name, kind: CastKind.airplay, host: host, port: s.port));
-      }, timeout),
-      _ssdp(add, timeout),
+      search.run(),
+      for (final k in _known)
+        CastDiscovery.answers(k.host, k.port).then((up) {
+          if (up && !seen.contains(k.id)) add(k);
+        }),
     ]);
-    if (id == _scanId) {
-      scanning = false;
-      notifyListeners();
-    }
+    // Only now drop the ones that did not answer, so the list does not empty while searching.
+    devices.removeWhere((d) => !seen.contains(d.id) && d.id != target?.id);
+    blocked = search.blocked && devices.isEmpty;
+    scanning = false;
+    _remember();
+    notifyListeners();
   }
 
-  Future<void> _bonjour(String type, void Function(BonsoirService, String) found, Duration timeout) async {
-    BonsoirDiscovery? d;
-    try {
-      d = BonsoirDiscovery(type: type);
-      await d.initialize();
-      d.eventStream!.listen((e) {
-        switch (e) {
-          case BonsoirDiscoveryServiceFoundEvent():
-            e.service.resolve(d!.serviceResolver);
-          case BonsoirDiscoveryServiceResolvedEvent():
-            final host = e.service.hostAddresses.firstWhere((a) => !a.contains(':'), orElse: () => e.service.hostAddress ?? '');
-            if (host.isNotEmpty && e.service.port > 0) found(e.service, host);
-          default:
-        }
-      });
-      await d.start();
-      await Future.delayed(timeout);
-    } catch (e) {
-      debugPrint('Bonjour $type: $e');
-    } finally {
-      try {
-        await d?.stop();
-      } catch (_) {}
-    }
+  /// The TV used last comes first; AirPlay last, as many Apple devices refuse other apps.
+  void _sort() {
+    int rank(CastTarget d) => d.id == _known.firstOrNull?.id ? -1 : d.kind.index == CastKind.airplay.index ? 9 : 0;
+    devices.sort((a, b) {
+      final r = rank(a) - rank(b);
+      return r != 0 ? r : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
   }
 
-  Future<void> _ssdp(void Function(CastTarget) add, Duration timeout) async {
-    RawDatagramSocket? sock;
+  void _remember({CastTarget? used}) {
+    final ids = <String>{};
+    _known = [?used, ..._known, ...devices].where((d) => ids.add(d.id)).map((d) => devices.where((x) => x.id == d.id).firstOrNull ?? d).take(20).toList();
     try {
-      sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0, reuseAddress: true);
-      final seen = <String>{};
-      final pending = <Future<void>>[];
-      sock.listen((ev) {
-        if (ev != RawSocketEvent.read) return;
-        final dg = sock!.receive();
-        if (dg == null) return;
-        final text = utf8.decode(dg.data, allowMalformed: true);
-        final loc = RegExp(r'^location:\s*(.+)$', caseSensitive: false, multiLine: true).firstMatch(text)?.group(1)?.trim();
-        if (loc == null || !seen.add(loc)) return;
-        pending.add(_describe(loc, add));
-      });
-      for (final st in ['urn:schemas-upnp-org:service:AVTransport:1', 'roku:ecp']) {
-        final msg = 'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: $st\r\n\r\n';
-        for (var i = 0; i < 2; i++) {
-          sock.send(utf8.encode(msg), InternetAddress('239.255.255.250'), 1900);
-          await Future.delayed(const Duration(milliseconds: 250));
-        }
-      }
-      await Future.delayed(timeout);
-      await Future.wait(pending);
-    } catch (e) {
-      debugPrint('SSDP: $e');
-    } finally {
-      sock?.close();
-    }
-  }
-
-  Future<void> _describe(String location, void Function(CastTarget) add) async {
-    try {
-      final uri = Uri.parse(location);
-      if (uri.port == 8060) {
-        // Roku: the name is in device-info.
-        final r = await http.get(uri.replace(path: '/query/device-info')).timeout(const Duration(seconds: 4));
-        final x = XmlDocument.parse(r.body);
-        final name = x.findAllElements('user-device-name').firstOrNull?.innerText ??
-            x.findAllElements('friendly-device-name').firstOrNull?.innerText ??
-            'Roku';
-        add(CastTarget(id: 'roku:${uri.host}', name: name, kind: CastKind.roku, host: uri.host, port: 8060));
-        return;
-      }
-      final r = await http.get(uri).timeout(const Duration(seconds: 4));
-      final x = XmlDocument.parse(r.body);
-      final name = x.findAllElements('friendlyName').firstOrNull?.innerText ?? uri.host;
-      for (final s in x.findAllElements('service')) {
-        final type = s.findElements('serviceType').firstOrNull?.innerText ?? '';
-        if (!type.contains('AVTransport')) continue;
-        final ctl = s.findElements('controlURL').firstOrNull?.innerText;
-        if (ctl == null) continue;
-        add(CastTarget(
-          id: 'dlna:${uri.host}:$name',
-          name: name,
-          kind: CastKind.dlna,
-          host: uri.host,
-          port: uri.port,
-          controlUrl: uri.resolve(ctl).toString(),
-        ));
-        return;
-      }
+      _file?.writeAsStringSync(jsonEncode(_known));
     } catch (_) {}
   }
 
@@ -183,7 +119,7 @@ class CastService extends ChangeNotifier {
   // Casting
 
   CastBackend _backendFor(CastTarget t) => switch (t.kind) {
-        CastKind.chromecast => ChromecastBackend(t.chromecast!),
+        CastKind.chromecast => ChromecastBackend(t.host, t.port),
         CastKind.dlna => DlnaBackend(t.controlUrl!),
         CastKind.roku => RokuBackend(t.host, t.port),
         CastKind.airplay => AirPlayBackend(t.host, t.port),
@@ -197,28 +133,58 @@ class CastService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    await stop(notify: false);
+    // Moving to another TV or title continues from where the current one is.
+    final pos = s.isLive ? Duration.zero : (casting && s == _sent ? position : s.position());
+    final run = ++_run;
+    await _end();
+    _sent = s;
     target = t;
+    position = pos;
     status = CastStatus.connecting;
     error = null;
     paused = false;
     notifyListeners();
-    final b = _backendFor(t);
     try {
-      final pos = s.isLive ? Duration.zero : s.position();
-      await b.load(CastMedia(url: s.url, title: s.title, subtitle: s.subtitle, isLive: s.isLive, start: pos));
+      await onStarting?.call();
+    } catch (_) {}
+    final b = _backendFor(t);
+    Object? why;
+    for (final url in castUrls(s.url, live: s.isLive, kind: t.kind)) {
+      if (run != _run) break;
+      try {
+        await b.load(CastMedia(url: url, title: s.title, subtitle: s.subtitle, isLive: s.isLive, start: pos));
+        why = null;
+        break;
+      } catch (e) {
+        why ??= e;
+      }
+    }
+    if (run != _run) {
+      // Stopped, or sent elsewhere, while the TV was still getting ready.
+      try {
+        await b.stop();
+      } catch (_) {}
+      b.dispose();
+      return;
+    }
+    if (why == null) {
       _backend = b;
-      position = pos;
       status = CastStatus.casting;
+      _remember(used: t);
       _poll = Timer.periodic(const Duration(seconds: 2), (_) => _tick());
-    } catch (e) {
+      notifyListeners();
+    } else {
       b.dispose();
       status = CastStatus.error;
-      error = '$e';
+      error = why is String ? why : 'The TV did not answer. Check that it is on and on the same network.';
       target = null;
+      notifyListeners();
+      onStopped?.call(pos);
     }
-    notifyListeners();
   }
+
+  CastSource? _sent;
+  int _run = 0;
 
   Future<void> _tick() async {
     final b = _backend;
@@ -227,11 +193,18 @@ class CastService extends ChangeNotifier {
       final p = await b.position();
       if (p != null) position = p;
       notifyListeners();
+      _misses = 0;
+    } on CastEnded {
+      if (b == _backend) await stop();
     } catch (e) {
-      error = '$e';
+      // One missed answer is not a lost TV.
+      if (b != _backend || (e is! String && ++_misses < 4)) return;
+      error = e is String ? e : 'The connection to the TV was lost.';
       await stop();
     }
   }
+
+  int _misses = 0;
 
   Future<void> togglePause() async {
     final b = _backend;
@@ -259,23 +232,27 @@ class CastService extends ChangeNotifier {
   }
 
   /// Stops the TV and hands playback back to this device.
-  Future<void> stop({bool notify = true}) async {
-    _poll?.cancel();
-    _poll = null;
-    final b = _backend;
+  Future<void> stop() async {
     final pos = position;
     final was = casting;
+    _run++;
+    await _end();
+    target = null;
+    if (status != CastStatus.error) status = CastStatus.idle;
+    paused = false;
+    notifyListeners();
+    if (was) onStopped?.call(pos);
+  }
+
+  Future<void> _end() async {
+    _poll?.cancel();
+    _poll = null;
+    _misses = 0;
+    final b = _backend;
     _backend = null;
     try {
       await b?.stop();
     } catch (_) {}
     b?.dispose();
-    target = null;
-    if (status != CastStatus.error) status = CastStatus.idle;
-    paused = false;
-    if (notify) {
-      notifyListeners();
-      if (was) onStopped?.call(pos);
-    }
   }
 }

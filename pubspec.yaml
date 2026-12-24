@@ -30,7 +30,6 @@ dependencies:
   collection: ^1.19.1
   lucide_icons_flutter: ^4.0.1
   path_drawing: ^1.0.1
-  cast: ^2.1.0
   bonsoir: ^7.1.5
   package_info_plus: ^10.2.2
 

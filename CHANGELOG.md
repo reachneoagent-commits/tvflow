@@ -20,6 +20,15 @@
 - Fewer repeated stops on uneven connections.
 - TV sticks: less memory used while playing, and no video cache written to storage.
 
+### Casting to a TV (Mac, Windows, Android phones)
+- Finds more TVs: searches in three ways instead of two, asks for more kinds of smart TV, and is no longer sent astray by a VPN.
+- TVs found before are listed at once, and the list keeps looking while it is open, so a TV you switch on appears by itself.
+- Live channels are sent to Chromecast, Roku and Apple TV in a format they can play.
+- This device lets go of the stream before the TV opens it, so accounts limited to one connection work.
+- Connecting to a Chromecast is more reliable, and if the TV drops out, playback carries on here from the same place.
+- Choosing another title while casting sends it to the TV.
+- When nothing is found, the list says what to check.
+
 ### Added
 - Send it from your phone (TV): works for Xtream Codes, Stalker and playlist files as well as M3U links, and when editing a playlist.
 

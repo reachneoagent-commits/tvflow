@@ -111,6 +111,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     CastService.instance.addListener(_onCast);
     CastService.instance.onStopped = _onCastStopped;
+    CastService.instance.onStarting = _letGo;
     final adopted = widget.adopt;
     player =
         adopted?.player ??
@@ -126,13 +127,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
         (state.flag(P.rememberVolume, true) ? state.dbl(P.volume, 100) : 100);
     _subs.addAll([
       player.stream.position.listen((p) {
+        if (_casting) return; // the TV's position counts now
         position = p;
         if (p > Duration.zero && !opening) _played = true;
         _timeStart(p);
         _checkSegments();
         if (mounted && showControls) setState(() {});
       }),
-      player.stream.duration.listen((d) => setState(() => duration = d)),
+      player.stream.duration.listen((d) {
+        if (!_casting) setState(() => duration = d);
+      }),
       player.stream.playing.listen((v) {
         setState(() => playing = v);
         // Remote: the first time playback starts, show the controls with the main button focused.
@@ -175,6 +179,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       tracks = st.tracks;
       track = st.track;
       opening = false;
+      CastService.instance.source?.position = () => position;
       _loadExtras();
     } else {
       if (isTouch || state.flag(P.fullscreenOnOpen)) {
@@ -206,23 +211,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
-  // Casting: this device goes quiet while the TV plays, and picks up where the TV got to afterwards.
+  // Casting: this device lets go of the stream while the TV plays, and picks up where the TV got to.
+  bool get _casting => CastService.instance.casting;
+
   void _onCast() {
     if (!mounted) return;
-    if (CastService.instance.casting && playing) player.pause();
+    if (_casting && req.isVod) position = CastService.instance.position;
     setState(() {});
+  }
+
+  Future<void> _letGo() async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    await player.stop();
   }
 
   void _onCastStopped(Duration pos) {
     if (!mounted) return;
-    if (req.isVod && pos > Duration.zero) player.seek(pos);
-    player.play();
+    if (req.isVod) position = pos;
+    _played = true;
+    _open(isRetry: true);
   }
 
   @override
   void dispose() {
     CastService.instance.removeListener(_onCast);
     if (CastService.instance.onStopped == _onCastStopped) CastService.instance.onStopped = null;
+    if (CastService.instance.onStarting == _letGo) CastService.instance.onStarting = null;
     _ppNode.dispose();
     _skipNode.dispose();
     _saveProgress(final_: true);
@@ -291,6 +306,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
           state.catalog.catchupUrl(src, req.item, req.programme!) ??
               (throw StateError('Replay is not available for this programme.')),
       };
+      final cast = CastService.instance;
+      final send = CastSource(
+        url: url,
+        title: req.title,
+        subtitle: req.subtitle,
+        isLive: req.kind == PlayKind.live,
+        position: () => position,
+      );
+      if (cast.casting && cast.target != null) {
+        // Something new was picked while casting: it goes to the TV too.
+        if (req.isVod) position = req.start;
+        cast.setSource(send);
+        if (mounted) setState(() => opening = false);
+        _recordOpen();
+        _loadExtras();
+        await cast.start(cast.target!);
+        return;
+      }
       final ua = state.userAgent;
       await tunePlayer(player, live: req.kind == PlayKind.live, userAgent: ua);
       await player.setVolume(volume);
@@ -306,13 +339,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       );
       await player.setRate(rate);
-      CastService.instance.setSource(CastSource(
-        url: url,
-        title: req.title,
-        subtitle: req.subtitle,
-        isLive: req.kind == PlayKind.live,
-        position: () => position,
-      ));
+      cast.setSource(send);
       if (mounted) setState(() => opening = false);
       _recordOpen();
       _loadExtras();
@@ -329,7 +356,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// mpv also reports non-fatal problems (e.g. "cannot seek") on the error
   /// stream, so an error only counts when playback is not moving afterwards.
   void _onError(String e) {
-    if (!mounted) return;
+    if (!mounted || _casting) return;
     debugPrint('player error: $e');
     // The provider refused or cut the connection: nothing to wait for.
     if (e.startsWith('Failed to open')) {
@@ -357,7 +384,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Opens the stream again after a drop, waiting a little longer each time (accounts limited to
   /// one connection need a moment before the old one is released). Shows [e] when it gives up.
   void _reconnect(String e) {
-    if (!mounted || error != null || _retryTimer != null) return;
+    if (!mounted || error != null || _retryTimer != null || _casting) return;
     if (position - _retryAt > const Duration(seconds: 20)) _retries = 0;
     // A stream that never started is probably dead: say so after a few seconds.
     if (_retries >= (_played ? reconnectDelays.length : 3)) {
@@ -594,6 +621,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onCompleted() {
+    if (_casting) return;
     // A live channel has no end, and a film does not stop halfway: the connection dropped.
     if (req.kind == PlayKind.live || (req.isVod && endedEarly(position, duration))) {
       _reconnect('The provider closed the stream.');

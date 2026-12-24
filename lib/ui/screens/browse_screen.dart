@@ -762,7 +762,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
             child: Row(children: [
               Icon(LucideIcons.slidersHorizontal, size: 15, color: p.ink3),
               const SizedBox(width: 7),
-              Text('Manage categories and groups', style: TextStyle(fontSize: 12.5, color: p.ink3)),
+              Expanded(
+                child: Text('Manage categories and groups',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: p.ink3)),
+              ),
             ]),
           ),
         ),

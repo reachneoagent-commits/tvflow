@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../cast/cast_service.dart';
 import '../core/hlc.dart';
 import '../core/net.dart';
 import '../core/paths.dart';
@@ -153,6 +154,7 @@ class AppState extends ChangeNotifier {
 
   static Future<AppState> load() async {
     final paths = await AppPaths.resolve();
+    CastService.instance.init(paths.castDevices);
     final device = await DeviceConfig.load(paths.device);
     final db = AppDatabase.file(paths.database);
     final hlc = Hlc(device.deviceId);

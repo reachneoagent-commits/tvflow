@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -31,8 +34,13 @@ class CastButton extends StatelessWidget {
 
 Future<void> showCastPicker(BuildContext context) {
   final cast = CastService.instance;
-  if (!cast.scanning && !cast.casting) cast.scan();
-  return showDialog<void>(context: context, builder: (_) => const _CastDialog());
+  cast.error = null;
+  if (!cast.casting) cast.scan();
+  // Keeps looking while the list is open: a TV that was asleep appears once it is switched on.
+  final again = Timer.periodic(const Duration(seconds: 12), (_) {
+    if (!cast.casting) cast.scan();
+  });
+  return showDialog<void>(context: context, builder: (_) => const _CastDialog()).whenComplete(again.cancel);
 }
 
 class _CastDialog extends StatelessWidget {
@@ -92,8 +100,8 @@ class _CastDialog extends StatelessWidget {
         child: cast.devices.isEmpty
             ? Padding(
                 padding: const EdgeInsets.symmetric(vertical: 18),
-                child: Text(cast.scanning ? 'Searching for devices…' : 'No devices found.',
-                    style: TextStyle(color: p.ink3)),
+                child: Text(cast.scanning && !cast.blocked ? 'Searching for devices…' : _nothing(cast),
+                    style: TextStyle(color: p.ink2, fontSize: 13.5, height: 1.45)),
               )
             : ListView(shrinkWrap: true, children: [
                 for (final d in cast.devices)
@@ -117,6 +125,21 @@ class _CastDialog extends StatelessWidget {
               ]),
       ),
     ];
+  }
+
+  String _nothing(CastService cast) {
+    if (cast.blocked) {
+      return 'macOS is not letting TVflow look for TVs. Open System Settings > Privacy & Security > Local Network, '
+          'switch TVflow on, then search again.';
+    }
+    return [
+      'No TVs found yet.',
+      '• Switch the TV on: most cannot be found while asleep.',
+      '• Use the same Wi-Fi as the TV, not a guest network.',
+      if (Platform.isMacOS) '• System Settings > Privacy & Security > Local Network: TVflow must be on.',
+      if (Platform.isWindows) '• Windows Security > Firewall > Allow an app: TVflow must be allowed on private networks.',
+      '• If a VPN is running, allow local network access in it.',
+    ].join('\n');
   }
 
   IconData _icon(CastKind k) => switch (k) {

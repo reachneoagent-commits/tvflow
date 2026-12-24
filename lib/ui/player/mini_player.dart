@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../cast/cast_service.dart';
 import '../navigation.dart';
 import '../theme.dart';
 import '../widgets.dart' show ThinBar;
@@ -53,6 +54,8 @@ class _MiniPlayerState extends State<_MiniPlayer> {
   @override
   void initState() {
     super.initState();
+    // Sent to a TV from the corner: the TV takes over, and the stream closes here.
+    CastService.instance.onStarting = PlayerHub.discard;
     final st = s.player.state;
     playing = st.playing;
     buffering = st.buffering;
@@ -71,6 +74,7 @@ class _MiniPlayerState extends State<_MiniPlayer> {
 
   @override
   void dispose() {
+    if (CastService.instance.onStarting == PlayerHub.discard) CastService.instance.onStarting = null;
     for (final x in _subs) {
       x.cancel();
     }
