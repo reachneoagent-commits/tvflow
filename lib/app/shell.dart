@@ -49,16 +49,37 @@ class _ShellState extends State<Shell> {
     super.initState();
     VpnService.instance.addListener(_vpnChanged);
     // One quiet check a few seconds after launch; tells the user only when a newer version exists.
-    Future.delayed(const Duration(seconds: 6), () async {
-      final u = await UpdateChecker.check();
-      if (!mounted || u == null || !u.newer) return;
-      // Never interrupt playback or another pop-up.
-      if (u.canSelfUpdate && (ModalRoute.of(context)?.isCurrent ?? false)) {
-        showUpdateDialog(context, u);
-      } else {
-        toast(context, 'TVflow ${u.latest} is available. See Settings > About to ${u.canSelfUpdate ? 'install' : 'download'} it.');
+    Future.delayed(const Duration(seconds: 6), _checkForUpdate);
+    // A TV that is switched off and on again usually brings TVflow back without starting it afresh.
+    _lifecycle = AppLifecycleListener(onResume: () {
+      final last = _checked;
+      if (last == null || DateTime.now().difference(last) > const Duration(hours: 6)) {
+        Future.delayed(const Duration(seconds: 6), _checkForUpdate);
       }
     });
+  }
+
+  late final AppLifecycleListener _lifecycle;
+  DateTime? _checked;
+
+  Future<void> _checkForUpdate([int tries = 3]) async {
+    final last = _checked;
+    if (!mounted || (last != null && DateTime.now().difference(last) < const Duration(minutes: 5))) return;
+    final u = await UpdateChecker.check();
+    if (!mounted) return;
+    if (u == null) {
+      // Wi-Fi is often not ready yet when a TV has just been switched on.
+      if (tries > 1) Future.delayed(const Duration(minutes: 1), () => _checkForUpdate(tries - 1));
+      return;
+    }
+    _checked = DateTime.now();
+    if (!u.newer) return;
+    // Never interrupt playback or another pop-up.
+    if (u.canSelfUpdate && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      showUpdateDialog(context, u);
+    } else {
+      toast(context, 'TVflow ${u.latest} is available. See Settings > About to ${u.canSelfUpdate ? 'install' : 'download'} it.');
+    }
   }
 
   VpnStatus _vpn = VpnService.instance.status;
@@ -75,6 +96,7 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     VpnService.instance.removeListener(_vpnChanged);
+    _lifecycle.dispose();
     super.dispose();
   }
 

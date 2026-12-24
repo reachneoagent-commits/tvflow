@@ -12,6 +12,7 @@
 - Not covered: casting (the TV loads the stream itself), and streams that are not http or https, which are refused while the VPN is on.
 
 ### Fixed
+- Android TV, Fire TV: the update message also appears when the TV wakes up with TVflow already open, not only after a fresh start.
 - When a stream fails, the message is no longer covered by the play buttons, and the remote starts on Retry. Up and Down still change channel.
 
 ## TVflow 1.3.0
