@@ -2,6 +2,8 @@
 
 ## TVflow 1.3.0
 
+**Android, Android TV and Fire TV:** this version is signed with a new key, so it cannot install over 1.2.0 or older. Uninstall TVflow once, install 1.3.0 and add your playlist again. Later updates install over it as usual.
+
 ### Fixed (Android TV, Fire TV)
 - After scrolling down a list of movies, series or channels, Up goes to the row above. It used to jump to the Sort button and the menu at the top.
 - Holding Up or Down no longer slips into the category list.

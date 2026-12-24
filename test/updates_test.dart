@@ -10,11 +10,16 @@ void main() {
   final bytes = List<int>.generate(5000, (i) => i % 251);
   final good = '${sha256.convert(bytes)}';
 
+  test('the download name differs from the one copies signed with the lost key look for', () {
+    expect(apkNameFor('1.3.0'), 'tvflow-1.3.0-android-universal.apk');
+    expect(apkNameFor('1.3.0'), isNot('tvflow-1.3.0-android.apk'));
+  });
+
   test('reads the Android package and checksum list from a release', () {
     final u = UpdateChecker.parseRelease({
       'tag_name': 'v1.2.0',
       'assets': [
-        {'name': 'tvflow-1.2.0-android.apk', 'browser_download_url': 'https://example.com/a.apk'},
+        {'name': 'tvflow-1.2.0-android-universal.apk', 'browser_download_url': 'https://example.com/a.apk'},
         {'name': 'SHA256SUMS.txt', 'browser_download_url': 'https://example.com/s'},
       ],
     }, '1.1.0')!;
@@ -27,15 +32,15 @@ void main() {
     final u = UpdateChecker.parseRelease({
       'tag_name': 'v1.2.0',
       'assets': [
-        {'name': 'tvflow-1.2.0-android.apk', 'browser_download_url': 'http://example.com/a.apk'},
+        {'name': 'tvflow-1.2.0-android-universal.apk', 'browser_download_url': 'http://example.com/a.apk'},
       ],
     }, '1.1.0')!;
     expect(u.apkUrl, isNull);
   });
 
   test('finds the checksum for exactly that file', () {
-    final sums = '${'a' * 64}  other.apk\n$good  tvflow-1.2.0-android.apk\n';
-    expect(checksumFor(sums, 'tvflow-1.2.0-android.apk'), good);
+    final sums = '${'a' * 64}  other.apk\n$good  tvflow-1.2.0-android-universal.apk\n';
+    expect(checksumFor(sums, 'tvflow-1.2.0-android-universal.apk'), good);
     expect(checksumFor(sums, 'missing.apk'), isNull);
   });
 
