@@ -140,4 +140,27 @@ void main() {
     await press(t, down);
     expect(focused(), 'Category 2');
   });
+
+  testWidgets('when the highlighted button disappears, the next arrow brings the highlight back', (t) async {
+    final list = ValueNotifier(['A', 'B', 'C']);
+    addTearDown(list.dispose);
+    await t.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      builder: (_, child) => TvFocusEntry(child: child!), // around every page, as in the app
+      home: Scaffold(
+        body: ValueListenableBuilder(
+          valueListenable: list,
+          builder: (_, l, _) => ListView(children: [for (final x in l) KeyedSubtree(key: ValueKey(x), child: button(x, autofocus: x == 'A'))]),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+    await press(t, down);
+    expect(focused(), 'B');
+    list.value = ['D', 'E', 'F'];
+    FocusManager.instance.rootScope.requestFocus();
+    await t.pumpAndSettle();
+    await press(t, down);
+    expect(focused(), anyOf('E', 'F'));
+  });
 }

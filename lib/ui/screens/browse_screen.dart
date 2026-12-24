@@ -170,6 +170,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   final _contentNode = FocusNode(skipTraversal: true, canRequestFocus: false);
   final Map<String, FocusNode> _railNodes = {};
   Timer? _pickTimer;
+  String? _pickId;
 
   bool _tvBackHandler() {
     final pf = FocusManager.instance.primaryFocus;
@@ -183,6 +184,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   /// Focusing a category on the rail shows it after a short pause, like the Roku app does.
   void _tvPick(String? id) {
     _pickTimer?.cancel();
+    _pickId = id;
     _pickTimer = Timer(const Duration(milliseconds: 350), () {
       if (mounted && q != null && q!.categoryId != id) _setQuery(q!.copyWith(categoryId: id));
     });
@@ -190,13 +192,26 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   /// OK on a category: go to its titles, once they are on screen.
   Future<void> _tvEnter(String? id) async {
+    final from = FocusManager.instance.primaryFocus;
+    _pickTimer?.cancel();
     if (q!.categoryId != id) {
       q = q!.copyWith(categoryId: id);
       await _load(reset: true);
       await WidgetsBinding.instance.endOfFrame;
+    } else if (loading) {
+      await _lastLoad;
+      await WidgetsBinding.instance.endOfFrame;
     }
-    final rail = _railNodes[id ?? ''];
-    if (mounted && rail != null && rail.hasPrimaryFocus) tvMove(TraversalDirection.right);
+    if (mounted && from != null && from.hasPrimaryFocus) tvMove(TraversalDirection.right);
+  }
+
+  /// Right, pressed before the category just reached has loaded: wait for its titles. Going into the
+  /// old ones would leave the highlight on something that is about to disappear.
+  bool _tvLeaveRail() {
+    final waiting = _pickTimer?.isActive ?? false;
+    if (q == null || (!waiting && !loading)) return false;
+    _tvEnter(waiting ? _pickId : q!.categoryId);
+    return true;
   }
 
   void _onRevision() {
@@ -250,7 +265,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
     if (!isLive) newest = await state.repo.newest(q!.sourceId, type, limit: 24);
   }
 
-  Future<void> _load({bool reset = false, bool keepScroll = false}) async {
+  Future<void>? _lastLoad;
+  Future<void> _load({bool reset = false, bool keepScroll = false}) =>
+      _lastLoad = _loadNow(reset: reset, keepScroll: keepScroll);
+
+  Future<void> _loadNow({required bool reset, required bool keepScroll}) async {
     final query = q;
     if (query == null) return;
     final gen = ++_gen;
@@ -685,7 +704,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
       margin: const EdgeInsets.only(right: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (!isTv) ...[_searchField(), const SizedBox(height: 10)],
-        Expanded(child: TvEntryScope(current: () => _railNodes[q?.categoryId ?? ''], child: _categoryList())),
+        Expanded(child: TvEntryScope(
+              onRight: _tvLeaveRail,current: () => _railNodes[q?.categoryId ?? ''], child: _categoryList())),
       ]),
     );
   }

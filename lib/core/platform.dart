@@ -306,6 +306,9 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
   if (popup == null && page != null && !lost && !cur.ancestors.contains(page)) return _enterPopup(page);
   if (lost && from == null) return tvEnterFocus();
   final scope = (lost ? popup ?? page ?? FocusManager.instance.rootScope : cur.nearestScope) ?? FocusManager.instance.rootScope;
+  if (!lost && dir == TraversalDirection.right && (cur.context?.getInheritedWidgetOfExactType<TvEntryScope>()?.onRight?.call() ?? false)) {
+    return true;
+  }
   final c = lost ? from! : cur.rect;
   final horizontal = dir == TraversalDirection.left || dir == TraversalDirection.right;
   FocusNode? best;
@@ -522,11 +525,25 @@ class _TvFocusEntryState extends State<TvFocusEntry> {
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_remember);
+    FocusManager.instance.addEarlyKeyEventHandler(_rescue);
+  }
+
+  /// When the highlighted button is removed from the page, the highlight falls back to the very top,
+  /// above this widget, and its key handler hears nothing. Any arrow brings it back.
+  KeyEventResult _rescue(KeyEvent e) {
+    final p = FocusManager.instance.primaryFocus;
+    final dir = _dirs[e.logicalKey];
+    if (!isTv || dir == null || e is KeyUpEvent || (p != null && p != FocusManager.instance.rootScope)) {
+      return KeyEventResult.ignored;
+    }
+    if (!tvMove(dir, from: _lastFocusRect)) tvEnterFocus();
+    return KeyEventResult.handled;
   }
 
   @override
   void dispose() {
     FocusManager.instance.removeListener(_remember);
+    FocusManager.instance.removeEarlyKeyEventHandler(_rescue);
     super.dispose();
   }
 
@@ -631,8 +648,11 @@ class TvSideScope extends InheritedWidget {
 
 /// Marks a list with a current choice. Coming into it from outside lands on that choice.
 class TvEntryScope extends InheritedWidget {
-  const TvEntryScope({super.key, required this.current, required super.child});
+  const TvEntryScope({super.key, required this.current, this.onRight, required super.child});
   final FocusNode? Function() current;
+
+  /// Right out of the list. True when the page takes it from here.
+  final bool Function()? onRight;
   @override
   bool updateShouldNotify(TvEntryScope oldWidget) => false;
 }

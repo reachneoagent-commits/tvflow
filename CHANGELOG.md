@@ -6,6 +6,7 @@
 - After scrolling down a list of movies, series or channels, Up goes to the row above. It used to jump to the Sort button and the menu at the top.
 - Holding Up or Down no longer slips into the category list.
 - Left from the titles returns to the category you are in, instead of opening the one that happened to be beside it.
+- Pressing Right straight after reaching a category waits for its titles. The highlight could disappear and the remote seemed dead.
 - Down from the menu goes to the categories. Up from the first row goes to Sort and favourites, then to the menu.
 
 ### Fixed (all platforms)
