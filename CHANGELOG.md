@@ -1,5 +1,38 @@
 # Changelog
 
+## TVflow 1.3.0
+
+### Fixed (Android TV, Fire TV)
+- After scrolling down a list of movies, series or channels, Up goes to the row above. It used to jump to the Sort button and the menu at the top.
+- Holding Up or Down no longer slips into the category list.
+- Left from the titles returns to the category you are in, instead of opening the one that happened to be beside it.
+- Pressing Right straight after reaching a category waits for its titles. The highlight could disappear and the remote seemed dead.
+- Down from the menu goes to the categories. Up from the first row goes to Sort and favourites, then to the menu.
+
+### Fixed (all platforms)
+- Editing a playlist: M3U URL, Xtream Codes, Stalker and Local file can be switched again. An Xtream provider's M3U link fills in the server, username and password, and the other way round.
+- A playlist pointed at a new address shows the new list straight away, even when it is smaller. New Stalker logins work without restarting.
+- Season buttons on a series page were hidden behind the artwork.
+- Choosing a local file explains what to do when the device has no file browser.
+
+### Playback
+- When the provider drops a live channel, TVflow reconnects by itself instead of freezing.
+- A film or episode whose download is cut off carries on where it stopped. It used to be treated as finished.
+- Fewer repeated stops on uneven connections.
+- TV sticks: less memory used while playing, and no video cache written to storage.
+
+### Casting to a TV (Mac, Windows, Android phones)
+- Finds more TVs: searches in three ways instead of two, asks for more kinds of smart TV, and is no longer sent astray by a VPN.
+- TVs found before are listed at once, and the list keeps looking while it is open, so a TV you switch on appears by itself.
+- Live channels are sent to Chromecast, Roku and Apple TV in a format they can play.
+- This device lets go of the stream before the TV opens it, so accounts limited to one connection work.
+- Connecting to a Chromecast is more reliable, and if the TV drops out, playback carries on here from the same place.
+- Choosing another title while casting sends it to the TV.
+- When nothing is found, the list says what to check.
+
+### Added
+- Send it from your phone (TV): works for Xtream Codes, Stalker and playlist files as well as M3U links, and when editing a playlist.
+
 ## TVflow for Roku 1.4
 
 - Search looks through several categories at once and does its work in the background, so the remote stays responsive.

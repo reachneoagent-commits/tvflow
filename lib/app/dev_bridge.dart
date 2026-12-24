@@ -25,7 +25,9 @@ import '../state/app_state.dart';
 ///   GET /scroll?x=&y=&dy=      scroll wheel
 ///   GET /type?text=            replace the focused text field's contents
 ///   GET /go?tab=live           switch tab
-///   GET /key?k=up|down|left|right|ok|back|menu   press a remote key
+///   GET /key?k=up|down|left|right|ok|back|menu   press remote keys (comma-separated)
+///        &gap=80               press them this many ms apart, like a held button; returns where
+///                              the highlight went after each press
 ///   GET /back                  pop the top route
 class DevBridge {
   DevBridge(this.state, this.boundaryKey, this.navigatorKey);
@@ -154,6 +156,8 @@ class DevBridge {
           // ignore: invalid_use_of_protected_member
           SchedulerBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
           await _settle();
+          final gap = int.tryParse(q['gap'] ?? '');
+          final trail = <String>[];
           for (final name in (q['k'] ?? '').split(',')) {
             final lk = keys[name], pk = phys[name];
             if (lk == null || pk == null) continue;
@@ -171,13 +175,21 @@ class DevBridge {
                 ServicesBinding.instance.keyEventManager.keyMessageHandler?.call(KeyMessage([e], null));
               }
             }
+            if (gap != null) {
+              await Future<void>.delayed(Duration(milliseconds: gap));
+              SchedulerBinding.instance.scheduleWarmUpFrame();
+              trail.add(_focusLabel());
+              continue;
+            }
             await Future<void>.delayed(const Duration(milliseconds: 250));
             await _settle();
+            trail.add(_focusLabel());
           }
           final pf = FocusManager.instance.primaryFocus;
           final r = pf?.context == null ? null : pf!.rect;
           _json(req, {
             'ok': true,
+            'trail': trail,
             'focus': pf == null ? null : '${pf.context?.widget.runtimeType}',
             'rect': r == null ? null : [r.left.round(), r.top.round(), r.width.round(), r.height.round()],
           });
@@ -194,6 +206,25 @@ class DevBridge {
       req.response.write('$e');
       await req.response.close();
     }
+  }
+
+  /// The first text inside the highlighted button, or its widget type.
+  String _focusLabel() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return '(none)';
+    String? text;
+    void visit(Element e) {
+      if (text != null) return;
+      final w = e.widget;
+      if (w is Text) {
+        text = w.data ?? w.textSpan?.toPlainText();
+      } else {
+        e.visitChildElements(visit);
+      }
+    }
+
+    ctx.visitChildElements(visit);
+    return text ?? '<${ctx.widget.runtimeType}>';
   }
 
   /// Draws a frame now. macOS stops vsync for windows hidden behind others,

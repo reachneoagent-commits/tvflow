@@ -90,8 +90,9 @@ class CatalogService {
         net: net,
       );
 
+  /// One connected client per portal login, so an edited portal or MAC address gets a new one.
   StalkerClient stalker(Source s) => _stalker.putIfAbsent(
-      s.id, () => StalkerClient(server: s.server ?? '', mac: s.mac ?? '', net: net));
+      '${s.id} ${s.server} ${s.mac}', () => StalkerClient(server: s.server ?? '', mac: s.mac ?? '', net: net));
 
   /// For an M3U URL that is really an Xtream link, the Xtream client.
   XtreamClient? _xtreamFromM3u(Source s) {
@@ -164,6 +165,17 @@ class CatalogService {
       _running.remove(s.id);
       _setProgress(s.id, null);
     });
+  }
+
+  /// Loads a playlist whose address or login was just edited. An update already running is still
+  /// reading the old address, so it is waited out first.
+  Future<RefreshOutcome> refreshEdited(Source s) async {
+    final running = _running[s.id];
+    if (running != null) {
+      await running;
+      await repo.connectionChanged(s.id);
+    }
+    return refresh(s);
   }
 
   /// Replaces one section of the catalogue, unless the provider's answer looks broken:

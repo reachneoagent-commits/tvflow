@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../cast/cast_service.dart';
 import '../core/hlc.dart';
 import '../core/net.dart';
 import '../core/paths.dart';
@@ -153,6 +154,7 @@ class AppState extends ChangeNotifier {
 
   static Future<AppState> load() async {
     final paths = await AppPaths.resolve();
+    CastService.instance.init(paths.castDevices);
     final device = await DeviceConfig.load(paths.device);
     final db = AppDatabase.file(paths.database);
     final hlc = Hlc(device.deviceId);
@@ -255,13 +257,23 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> sourceSaved(Source s, {bool refresh = true}) async {
+  /// [edited] is the playlist as it was before it was changed.
+  Future<void> sourceSaved(Source s, {bool refresh = true, Source? edited}) async {
+    final moved = edited != null &&
+        (edited.kind != s.kind ||
+            edited.url != s.url ||
+            edited.filePath != s.filePath ||
+            edited.server != s.server ||
+            edited.username != s.username ||
+            edited.password != s.password ||
+            edited.mac != s.mac);
+    if (moved) await repo.connectionChanged(s.id);
     await _reload();
     if (activeSource == null || sources.length == 1) {
       await selectSource(s.id);
     }
     notifyListeners();
-    if (refresh) unawaited(catalog.refresh(s));
+    if (refresh) unawaited(moved ? catalog.refreshEdited(s) : catalog.refresh(s));
   }
 
   Future<void> deleteSource(String id) async {

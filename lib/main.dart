@@ -92,7 +92,12 @@ Widget _tvScale(BuildContext context, Widget child) {
   if (!isTv) return child;
   const k = 1.2;
   final mq = MediaQuery.of(context);
-  final size = Size(mq.size.width * k, mq.size.height * k);
+  // Development: TVFLOW_TV_SIZE=960x540 lays out exactly like that TV whatever the window's shape.
+  final fixed = isDesktop
+      ? (Platform.environment['TVFLOW_TV_SIZE'] ?? '').split('x').map(double.tryParse).toList()
+      : const <double?>[];
+  final screen = fixed.length == 2 && fixed.every((v) => v != null) ? Size(fixed[0]!, fixed[1]!) : mq.size;
+  final size = Size(screen.width * k, screen.height * k);
   return FittedBox(
     fit: BoxFit.fill,
     child: SizedBox(

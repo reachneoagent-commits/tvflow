@@ -8,7 +8,7 @@ import '../state/app_state.dart';
 import '../ui/theme.dart' show PaletteX;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../ui/widgets.dart' show IconBtn, Pressable, RoundIconButton;
+import '../ui/widgets.dart' show IconBtn, NavPill, Pressable, RoundIconButton;
 
 /// True on macOS, Windows and Linux, where TVflow has its own window.
 final bool isDesktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
@@ -306,6 +306,9 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
   if (popup == null && page != null && !lost && !cur.ancestors.contains(page)) return _enterPopup(page);
   if (lost && from == null) return tvEnterFocus();
   final scope = (lost ? popup ?? page ?? FocusManager.instance.rootScope : cur.nearestScope) ?? FocusManager.instance.rootScope;
+  if (!lost && dir == TraversalDirection.right && (cur.context?.getInheritedWidgetOfExactType<TvEntryScope>()?.onRight?.call() ?? false)) {
+    return true;
+  }
   final c = lost ? from! : cur.rect;
   final horizontal = dir == TraversalDirection.left || dir == TraversalDirection.right;
   FocusNode? best;
@@ -313,6 +316,13 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
   // From the menu bar, Down goes to the next row of controls, whatever its side of the screen.
   final fromBar = !lost && dir == TraversalDirection.down && cur.context?.getInheritedWidgetOfExactType<TvBarScope>() != null;
   if (fromBar) {
+    // A page with a category list starts there, on the category that is showing.
+    for (final n in scope.traversalDescendants) {
+      final e = n.context?.getInheritedWidgetOfExactType<TvEntryScope>()?.current();
+      if (e == null) continue;
+      if (e.canRequestFocus && (e.context?.mounted ?? false)) return _land(e);
+      break;
+    }
     final cands = <FocusNode>[];
     var minMain = double.infinity;
     for (final n in scope.traversalDescendants) {
@@ -336,6 +346,58 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
     return true;
   }
   final fromSide = !lost && dir == TraversalDirection.right && cur.context?.getInheritedWidgetOfExactType<TvSideScope>() != null;
+  // Up/down stays in the list it is in until that list ends. Rows scrolled out of view sit behind
+  // the page header, so by distance alone the header's buttons would win over the next row.
+  final list = lost || horizontal ? null : _listOf(cur.context);
+  if (list != null && cur != null) {
+    for (final n in scope.traversalDescendants) {
+      if (n == cur || n is FocusScopeNode || !n.canRequestFocus || n.context == null) continue;
+      if (_isContainer(n) || cur.ancestors.contains(n)) continue;
+      final r = n.rect;
+      final main = dir == TraversalDirection.down ? r.center.dy - c.center.dy : c.center.dy - r.center.dy;
+      if (main <= 1 || _listOf(n.context) != list) continue;
+      final gap = _gap(c.left, c.right, r.left, r.right);
+      // The nearest row first, then the closest button in it: a short last row is still a row.
+      final score = main + (r.center.dx - c.center.dx).abs() * 0.06 + gap * 0.5;
+      if (score < bestScore) {
+        bestScore = score;
+        best = n;
+      }
+    }
+    if (best != null) return _land(best);
+    final pos = list.position;
+    if (dir == TraversalDirection.down ? pos.extentAfter > 1 : pos.extentBefore > 1) {
+      // Holding the button outran the list: bring in the next rows, then carry on from there.
+      if (_catchingUp) return true;
+      _catchingUp = true;
+      final step = pos.viewportDimension * (dir == TraversalDirection.down ? 0.5 : -0.5);
+      pos.jumpTo((pos.pixels + step).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+      final from = cur;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _catchingUp = false;
+        // Nothing to focus down there (the list ends in plain text): showing it was enough.
+        if (from.context != null && from.hasPrimaryFocus) tvMove(dir, cur: from);
+      });
+      WidgetsBinding.instance.scheduleFrame();
+      return true;
+    }
+    // The top of the titles: the page's own buttons (sort, favourites) come before the menu bar,
+    // whichever side they are on.
+    if (dir == TraversalDirection.up && cur.context?.getInheritedWidgetOfExactType<TvEntryScope>() == null) {
+      for (final n in scope.traversalDescendants) {
+        if (n is FocusScopeNode || !n.canRequestFocus || n.context == null || _isContainer(n)) continue;
+        if (n.context!.getInheritedWidgetOfExactType<TvBarScope>() != null || _listOf(n.context) != null) continue;
+        final main = c.center.dy - n.rect.center.dy;
+        if (main <= 1) continue;
+        final score = main + (n.rect.center.dx - c.center.dx).abs() * 0.06;
+        if (score < bestScore) {
+          bestScore = score;
+          best = n;
+        }
+      }
+      if (best != null) return _land(best);
+    }
+  }
   for (final n in scope.traversalDescendants) {
     if (n == cur || n is FocusScopeNode || !n.canRequestFocus || n.context == null) continue;
     if (_isContainer(n) || (!lost && cur.ancestors.contains(n))) continue;
@@ -354,6 +416,10 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
         main = c.center.dx - r.center.dx;
     }
     if (main <= 1) continue;
+    // Anything scrolled out of sight in another list is not a place to go.
+    if (!_inView(n)) continue;
+    // Beside the end of a list there is nothing below or above: stay instead of changing column.
+    if (list != null && _listOf(n.context) != null && (r.left > c.right - 4 || r.right < c.left + 4)) continue;
     final double gap = horizontal ? _gap(c.top, c.bottom, r.top, r.bottom) : _gap(c.left, c.right, r.left, r.right);
     final double score;
     if (horizontal) {
@@ -379,10 +445,56 @@ bool tvMove(TraversalDirection dir, {FocusNode? cur, Rect? from}) {
     return false;
   }
   if (best == null) return false;
-  best.requestFocus();
-  final ctx = best.context;
+  // Entering a list that has a current choice (the category rail) goes to that choice.
+  final entry = best.context?.getInheritedWidgetOfExactType<TvEntryScope>();
+  if (entry != null && (lost || cur.context?.getInheritedWidgetOfExactType<TvEntryScope>() == null)) {
+    final n = entry.current();
+    if (n != null && n.canRequestFocus && (n.context?.mounted ?? false)) best = n;
+  }
+  // Up into the menu bar lands on the page you are on, not on whatever happens to be above.
+  if (dir == TraversalDirection.up && best.context?.getInheritedWidgetOfExactType<TvBarScope>() != null) {
+    for (final n in scope.traversalDescendants) {
+      if (n.canRequestFocus && n.context?.findAncestorWidgetOfExactType<NavPill>()?.active == true) {
+        best = n;
+        break;
+      }
+    }
+  }
+  return _land(best!);
+}
+
+bool _catchingUp = false;
+
+bool _land(FocusNode n) {
+  n.requestFocus();
+  final ctx = n.context;
   if (ctx != null) Scrollable.ensureVisible(ctx, alignment: 0.5, duration: const Duration(milliseconds: 120));
   return true;
+}
+
+/// The up/down list a button is in, if any.
+ScrollableState? _listOf(BuildContext? ctx) {
+  if (ctx == null || !ctx.mounted) return null;
+  ScrollableState? found;
+  ctx.visitAncestorElements((e) {
+    if (e is StatefulElement && e.state is ScrollableState) {
+      final s = e.state as ScrollableState;
+      if (axisDirectionToAxis(s.axisDirection) == Axis.vertical) {
+        found = s;
+        return false;
+      }
+    }
+    return true;
+  });
+  return found;
+}
+
+/// False for a button scrolled out of its list's window.
+bool _inView(FocusNode n) {
+  final box = _listOf(n.context)?.context.findRenderObject();
+  if (box is! RenderBox || !box.hasSize) return true;
+  final view = MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+  return n.rect.bottom > view.top + 4 && n.rect.top < view.bottom - 4;
 }
 
 double _gap(double a0, double a1, double b0, double b1) {
@@ -413,11 +525,25 @@ class _TvFocusEntryState extends State<TvFocusEntry> {
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_remember);
+    FocusManager.instance.addEarlyKeyEventHandler(_rescue);
+  }
+
+  /// When the highlighted button is removed from the page, the highlight falls back to the very top,
+  /// above this widget, and its key handler hears nothing. Any arrow brings it back.
+  KeyEventResult _rescue(KeyEvent e) {
+    final p = FocusManager.instance.primaryFocus;
+    final dir = _dirs[e.logicalKey];
+    if (!isTv || dir == null || e is KeyUpEvent || (p != null && p != FocusManager.instance.rootScope)) {
+      return KeyEventResult.ignored;
+    }
+    if (!tvMove(dir, from: _lastFocusRect)) tvEnterFocus();
+    return KeyEventResult.handled;
   }
 
   @override
   void dispose() {
     FocusManager.instance.removeListener(_remember);
+    FocusManager.instance.removeEarlyKeyEventHandler(_rescue);
     super.dispose();
   }
 
@@ -518,6 +644,17 @@ class TvSideScope extends InheritedWidget {
   const TvSideScope({super.key, required super.child});
   @override
   bool updateShouldNotify(TvSideScope oldWidget) => false;
+}
+
+/// Marks a list with a current choice. Coming into it from outside lands on that choice.
+class TvEntryScope extends InheritedWidget {
+  const TvEntryScope({super.key, required this.current, this.onRight, required super.child});
+  final FocusNode? Function() current;
+
+  /// Right out of the list. True when the page takes it from here.
+  final bool Function()? onRight;
+  @override
+  bool updateShouldNotify(TvEntryScope oldWidget) => false;
 }
 
 /// Marks the menu bar, so navigation can tell when focus is up there.

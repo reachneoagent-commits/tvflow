@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cast/device.dart' as gc;
-import 'package:cast/session.dart' as gc;
-import 'package:cast/session_manager.dart' as gc;
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
+
+import 'chromecast.dart';
 
 enum CastKind { chromecast, airplay, dlna, roku }
 
@@ -27,7 +26,6 @@ class CastTarget {
     required this.host,
     required this.port,
     this.controlUrl,
-    this.chromecast,
   });
   final String id;
   final String name;
@@ -37,7 +35,27 @@ class CastTarget {
 
   /// DLNA: URL of the AVTransport control endpoint.
   final String? controlUrl;
-  final gc.CastDevice? chromecast;
+
+  Map<String, dynamic> toJson() =>
+      {'id': id, 'name': name, 'kind': kind.name, 'host': host, 'port': port, if (controlUrl != null) 'control': controlUrl};
+
+  static CastTarget? fromJson(Object? j) => switch (j) {
+        {'id': String id, 'name': String name, 'kind': String kind, 'host': String host, 'port': int port}
+            when CastKind.values.any((k) => k.name == kind) =>
+          CastTarget(
+              id: id,
+              name: name,
+              kind: CastKind.values.byName(kind),
+              host: host,
+              port: port,
+              controlUrl: j['control'] as String?),
+        _ => null,
+      };
+}
+
+/// Thrown when the TV finished or somebody stopped it there: casting is over, nothing went wrong.
+class CastEnded implements Exception {
+  const CastEnded();
 }
 
 /// What is being sent to the device.
@@ -60,6 +78,16 @@ class CastMedia {
   }
 }
 
+/// The addresses to try on a TV, best first. Providers send live channels as a raw stream (.ts), which
+/// a Chromecast, Roku or Apple TV cannot play; Xtream providers offer the same channel as HLS.
+List<String> castUrls(String url, {required bool live, required CastKind kind}) {
+  final u = Uri.tryParse(url);
+  if (!live || kind == CastKind.dlna || u == null) return [url];
+  final m = RegExp(r'^((?:/[^/]+)*?)(?:/live)?/([^/]+)/([^/]+)/(\d+)(?:\.ts)?$').firstMatch(u.path);
+  if (m == null) return [url];
+  return [u.replace(path: '${m[1]}/live/${m[2]}/${m[3]}/${m[4]}.m3u8').toString(), url];
+}
+
 /// One way of talking to a device. Methods throw a readable message when the device refuses.
 abstract class CastBackend {
   Future<void> load(CastMedia m);
@@ -77,71 +105,132 @@ abstract class CastBackend {
 // Chromecast / Google Cast
 
 class ChromecastBackend extends CastBackend {
-  ChromecastBackend(this.device);
-  final gc.CastDevice device;
-  gc.CastSession? _session;
+  ChromecastBackend(this.host, this.port);
+  final String host;
+  final int port;
+
+  /// Google's standard player.
+  static const _player = 'CC1AD845';
+
+  CastChannel? _ch;
+  String? _transport;
+  String? _sessionId;
   int _req = 1;
   int? _mediaSessionId;
   Duration _lastPos = Duration.zero;
   DateTime _lastPosAt = DateTime.now();
-  bool _playing = true;
-  final _connected = Completer<void>();
-  StreamSubscription? _stateSub, _msgSub;
-
-  static const _defaultReceiver = 'CC1AD845';
+  bool _playing = false;
+  bool _ended = false;
+  Completer<void>? _started;
 
   @override
   Future<void> load(CastMedia m) async {
-    final s = await gc.CastSessionManager().startSession(device, const Duration(seconds: 10));
-    _session = s;
-    _stateSub = s.stateStream.listen((st) {
-      if (st == gc.CastSessionState.connected && !_connected.isCompleted) _connected.complete();
-    });
-    _msgSub = s.messageStream.listen(_onMessage);
-    s.sendMessage(gc.CastSession.kNamespaceReceiver, {'type': 'LAUNCH', 'appId': _defaultReceiver, 'requestId': _req++});
-    await _connected.future.timeout(const Duration(seconds: 15), onTimeout: () => throw 'The Chromecast did not respond.');
-    s.sendMessage(gc.CastSession.kNamespaceMedia, {
-      'type': 'LOAD',
-      'requestId': _req++,
-      'autoplay': true,
-      'currentTime': m.start.inSeconds,
-      'media': {
-        'contentId': m.url,
-        'streamType': m.isLive ? 'LIVE' : 'BUFFERED',
-        'contentType': m.contentType,
-        'metadata': {'metadataType': 0, 'title': m.title, if (m.subtitle != null) 'subtitle': m.subtitle},
-      },
-    });
+    await _launch();
+    final started = _started = Completer<void>();
+    _mediaSessionId = null;
+    _ended = false;
+    final hls = m.contentType == 'application/x-mpegURL';
+    _ch!.send(
+        CastChannel.media,
+        {
+          'type': 'LOAD',
+          'requestId': _req++,
+          'autoplay': true,
+          // Live has no start position: sending 0 would begin at the oldest part of the stream.
+          if (!m.isLive) 'currentTime': m.start.inSeconds,
+          'media': {
+            'contentId': m.url,
+            'streamType': m.isLive ? 'LIVE' : 'BUFFERED',
+            'contentType': m.contentType,
+            if (hls && m.isLive) ...{'hlsSegmentFormat': 'ts', 'hlsVideoSegmentFormat': 'mpeg2_ts'},
+            'metadata': {'metadataType': 0, 'title': m.title, if (m.subtitle != null) 'subtitle': m.subtitle},
+          },
+        },
+        to: _transport!);
     _lastPos = m.start;
     _lastPosAt = DateTime.now();
+    await started.future.timeout(const Duration(seconds: 20), onTimeout: () => throw 'The TV did not start this stream.');
   }
 
-  void _onMessage(Map<String, dynamic> msg) {
-    final type = msg['type'];
-    if (type == 'MEDIA_STATUS') {
-      final list = msg['status'];
-      if (list is List && list.isNotEmpty) {
+  /// Connects and opens the player on the TV. The TV may be showing its idle screen or another app
+  /// first, so this waits for the player itself.
+  Future<void> _launch() async {
+    if (_transport != null && _ch?.closed == false) return;
+    final CastChannel ch;
+    try {
+      ch = _ch = await CastChannel.connect(host, port);
+    } catch (_) {
+      throw 'The TV did not answer. Check that it is on and on the same network.';
+    }
+    final ready = Completer<void>();
+    ch.messages.listen((m) => _onMessage(m, ready), onDone: () {
+      const lost = 'The connection to the TV was lost.';
+      if (!ready.isCompleted) ready.completeError(lost);
+      _fail(lost);
+    });
+    ch.send(CastChannel.receiver, {'type': 'LAUNCH', 'appId': _player, 'requestId': _req++});
+    await ready.future.timeout(const Duration(seconds: 15), onTimeout: () => throw 'The Chromecast did not respond.');
+  }
+
+  void _fail(String why) {
+    final s = _started;
+    if (s != null && !s.isCompleted) s.completeError(why);
+  }
+
+  void _onMessage(CastFrame f, Completer<void> ready) {
+    final msg = f.payload;
+    switch (msg['type']) {
+      case 'RECEIVER_STATUS':
+        final apps = msg['status'] is Map ? (msg['status'] as Map)['applications'] : null;
+        final app = apps is List ? apps.whereType<Map>().where((a) => a['appId'] == _player).firstOrNull : null;
+        if (app == null) {
+          if (_transport != null) _ended = true; // closed, or another app took over the TV
+        } else if (_transport == null && app['transportId'] is String) {
+          _transport = app['transportId'] as String;
+          _sessionId = app['sessionId'] as String?;
+          _ch?.join(_transport!);
+          if (!ready.isCompleted) ready.complete();
+        }
+      case 'LAUNCH_ERROR':
+        if (!ready.isCompleted) ready.completeError('The TV could not open its player.');
+      case 'LOAD_FAILED' || 'LOAD_CANCELLED' || 'INVALID_REQUEST' when f.from == _transport:
+        _fail('The TV could not play this stream.');
+      case 'CLOSE' when f.from == _transport:
+        _ended = true;
+      case 'MEDIA_STATUS':
+        final list = msg['status'];
+        if (list is! List || list.isEmpty || list.first is! Map) return;
         final st = list.first as Map;
-        _mediaSessionId = (st['mediaSessionId'] as num?)?.toInt() ?? _mediaSessionId;
+        final id = (st['mediaSessionId'] as num?)?.toInt();
+        // The previous stream says goodbye after the next one is sent.
+        if (id != null && _mediaSessionId != null && id < _mediaSessionId!) return;
         final t = (st['currentTime'] as num?)?.toDouble();
         if (t != null) {
           _lastPos = Duration(milliseconds: (t * 1000).round());
           _lastPosAt = DateTime.now();
         }
-        _playing = st['playerState'] == 'PLAYING' || st['playerState'] == 'BUFFERING';
-      }
-    } else if (type == 'LOAD_FAILED' || type == 'INVALID_REQUEST') {
-      _error = 'The Chromecast could not play this stream.';
+        final now = st['playerState'];
+        _playing = now == 'PLAYING';
+        if (now == 'PLAYING' || now == 'PAUSED') {
+          _mediaSessionId = id ?? _mediaSessionId;
+          if (_started?.isCompleted == false) _started!.complete();
+        } else if (now == 'IDLE') {
+          if (st['idleReason'] == 'ERROR') {
+            _fail('The TV could not play this stream.');
+            if (_mediaSessionId != null) _error = 'The TV lost the stream.';
+          } else if (_mediaSessionId != null && st['idleReason'] != null && st['idleReason'] != 'INTERRUPTED') {
+            _ended = true;
+          }
+        }
     }
   }
 
   String? _error;
-  String? get error => _error;
 
   void _media(String type, [Map<String, dynamic> extra = const {}]) {
-    final id = _mediaSessionId;
-    if (id == null) return;
-    _session?.sendMessage(gc.CastSession.kNamespaceMedia, {'type': type, 'mediaSessionId': id, 'requestId': _req++, ...extra});
+    final id = _mediaSessionId, to = _transport;
+    if (id == null || to == null) return;
+    _ch?.send(CastChannel.media, {'type': type, 'mediaSessionId': id, 'requestId': _req++, ...extra}, to: to);
   }
 
   @override
@@ -153,26 +242,22 @@ class ChromecastBackend extends CastBackend {
 
   @override
   Future<void> stop() async {
-    _media('STOP');
-    _session?.sendMessage(gc.CastSession.kNamespaceReceiver, {'type': 'STOP', 'requestId': _req++});
-    await Future.delayed(const Duration(milliseconds: 200));
-    dispose();
+    if (_sessionId != null && !_ended) {
+      _ch?.send(CastChannel.receiver, {'type': 'STOP', 'sessionId': _sessionId, 'requestId': _req++});
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
   }
 
   @override
   Future<Duration?> position() async {
+    if (_ended) throw const CastEnded();
     if (_error != null) throw _error!;
+    if (_ch?.closed ?? true) throw 'The connection to the TV was lost.';
     return _playing ? _lastPos + DateTime.now().difference(_lastPosAt) : _lastPos;
   }
 
   @override
-  void dispose() {
-    _stateSub?.cancel();
-    _msgSub?.cancel();
-    final s = _session;
-    _session = null;
-    if (s != null) unawaited(s.close().catchError((_) {}));
-  }
+  void dispose() => unawaited(_ch?.close());
 }
 
 // -----------------------------------------------------------------------------
@@ -195,6 +280,9 @@ class DlnaBackend extends CastBackend {
     return r.body;
   }
 
+  Future<void> _set(String url, String didl) => _call('SetAVTransportURI',
+      '<CurrentURI>${_esc(url)}</CurrentURI><CurrentURIMetaData>${_esc(didl)}</CurrentURIMetaData>');
+
   static String _esc(String s) => const HtmlEscape(HtmlEscapeMode.element).convert(s);
 
   @override
@@ -204,8 +292,21 @@ class DlnaBackend extends CastBackend {
         '<item id="0" parentID="-1" restricted="1"><dc:title>${_esc(m.title)}</dc:title>'
         '<upnp:class>object.item.videoItem</upnp:class>'
         '<res protocolInfo="http-get:*:${m.contentType}:*">${_esc(m.url)}</res></item></DIDL-Lite>';
-    await _call('SetAVTransportURI', '<CurrentURI>${_esc(m.url)}</CurrentURI><CurrentURIMetaData>${_esc(didl)}</CurrentURIMetaData>');
-    await _call('Play', '<Speed>1</Speed>');
+    try {
+      await _set(m.url, didl);
+    } catch (_) {
+      // Some TVs refuse while something else is playing, others refuse the description.
+      try {
+        await stop();
+      } catch (_) {}
+      await _set(m.url, '');
+    }
+    try {
+      await play();
+    } catch (_) {
+      await Future.delayed(const Duration(seconds: 1)); // still opening the stream
+      await play();
+    }
     if (m.start > Duration.zero) {
       await Future.delayed(const Duration(seconds: 2));
       try {
@@ -263,6 +364,10 @@ class RokuBackend extends CastBackend {
     final r = await http
         .post(_u('/input/15985', {'t': 'v', 'u': m.url, 'k': '(null)', 'videoName': m.title, 'videoFormat': fmt}))
         .timeout(const Duration(seconds: 8));
+    if (r.statusCode == 401 || r.statusCode == 403) {
+      throw 'The Roku is blocking other devices. On the Roku open Settings > System > Advanced system settings > '
+          'Control by mobile apps, and set Network access to Enabled.';
+    }
     if (r.statusCode != 200) throw 'The Roku refused the stream (${r.statusCode}).';
   }
 

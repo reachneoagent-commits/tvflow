@@ -302,6 +302,20 @@ class Repository {
     await (db.delete(db.sourceStatus)..where((t) => t.sourceId.equals(id))).go();
   }
 
+  /// The playlist now points somewhere else: forget how big the old list was, its account, guide
+  /// addresses and cached details, so the new list is taken as it is. Titles already on screen stay
+  /// until the new ones arrive; favourites, groups and history are kept.
+  Future<void> connectionChanged(String id) async {
+    await db.transaction(() async {
+      await (db.delete(db.sourceStatus)..where((t) => t.sourceId.equals(id))).go();
+      await (db.delete(db.seriesCache)..where((t) => t.sourceId.equals(id))).go();
+      await (db.delete(db.metaCache)
+            ..where((t) =>
+                t.key.equals('epg_urls:$id') | t.key.like('vod_info:$id:%') | t.key.like('short_epg:$id:%')))
+          .go();
+    });
+  }
+
   Future<SourceStatusRow?> status(String sourceId) =>
       (db.select(db.sourceStatus)..where((s) => s.sourceId.equals(sourceId)))
           .getSingleOrNull();
