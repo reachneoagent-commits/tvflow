@@ -13,13 +13,15 @@ TVflow plays playlists you add yourself (M3U links, Xtream Codes logins or Stalk
 
 | Platform | Installer |
 |---|---|
-| macOS (Apple Silicon and Intel) | [DMG](https://github.com/reachneoagent-commits/tvflow/releases/download/v1.2.0/tvflow-1.2.0-macos-universal.dmg) |
-| Windows x64 | [Portable zip](https://github.com/reachneoagent-commits/tvflow/releases/download/v1.2.0/tvflow-1.2.0-windows-x64-portable.zip) |
-| Android phone, tablet and Android TV | [APK](https://github.com/reachneoagent-commits/tvflow/releases/download/v1.2.0/tvflow-1.2.0-android.apk) |
-| Fire TV / Fire Stick | [Zip with install steps](https://github.com/reachneoagent-commits/tvflow/releases/download/v1.2.0/tvflow-1.2.0-firetv.zip) |
+| macOS (Apple Silicon and Intel) | [DMG](https://github.com/reachneoagent-commits/tvflow/releases/download/v1.3.0/tvflow-1.3.0-macos-universal.dmg) |
+| Windows x64 | [Portable zip](https://github.com/reachneoagent-commits/tvflow/releases/download/v1.3.0/tvflow-1.3.0-windows-x64-portable.zip) |
+| Android phone, tablet and Android TV | [APK](https://github.com/reachneoagent-commits/tvflow/releases/download/v1.3.0/tvflow-1.3.0-android-universal.apk) |
+| Fire TV / Fire Stick | [Zip with install steps](https://github.com/reachneoagent-commits/tvflow/releases/download/v1.3.0/tvflow-1.3.0-firetv.zip) |
 | Roku | [Zip with install steps, version 1.4](https://github.com/reachneoagent-commits/tvflow/releases/download/roku-v1.4.0/tvflow-1.4.0-roku.zip) |
 
 Roku has its own version number and release. Older versions are on the [Releases page](../../releases). Checksums are in `SHA256SUMS.txt` on each release.
+
+**Android, Android TV and Fire TV, version 1.2.0 or older:** uninstall TVflow once, then install the new version and add your playlist again. Later updates install over it as usual.
 
 The app checks GitHub for a newer version (Settings > About). On Android, Android TV and Fire TV it can download and install it for you; Android asks you to confirm. Mac and Windows tell you when one is available.
 

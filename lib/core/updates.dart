@@ -31,7 +31,9 @@ class UpdateInfo {
   bool get canSelfUpdate => Platform.isAndroid && newer && apkUrl != null && sumsUrl != null;
 }
 
-String apkNameFor(String version) => 'tvflow-$version-android.apk';
+/// Copies up to 1.2.0 look for `tvflow-<version>-android.apk`. They were signed with a key that was lost, so Android
+/// refuses to update them. The different name makes them open the download page instead of failing to install.
+String apkNameFor(String version) => 'tvflow-$version-android-universal.apk';
 
 /// Checks GitHub for a newer TVflow. Returns null when offline or when there is no release yet.
 class UpdateChecker {
