@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../core/platform.dart' show isTv;
 
+/// Connected.
+const vpnGreen = Color(0xFF4FD6A5);
+
 /// Semantic colours: the TVflow design tokens.
 @immutable
 class Palette extends ThemeExtension<Palette> {

@@ -82,3 +82,7 @@ app.*.map.json
 # The built VPN engine (tool/build_vpn.sh)
 /macos/vpn/
 /android/app/src/main/jniLibs/
+
+# Signing key and VPN files stay on this Mac and the NAS
+/TVflow-signing/
+/*.conf

@@ -331,6 +331,7 @@ class _TopBar extends StatelessWidget {
                   onTap: () => state.go(MainTab.search),
                 ),
                 const SizedBox(width: 4),
+                _VpnSign(state: state),
                 NavPill(
                   label: 'Settings',
                   icon: LucideIcons.settings,
@@ -352,6 +353,7 @@ class _TopBar extends StatelessWidget {
                   _SourcePicker(state: state, iconOnly: small),
                 ],
                 const SizedBox(width: 6),
+                _VpnSign(state: state),
                 const CastButton(),
                 const SizedBox(width: 6),
                 IconBtn(
@@ -390,6 +392,38 @@ class _Brand extends StatelessWidget {
           filterQuality: FilterQuality.medium,
         ),
       ),
+    );
+  }
+}
+
+/// A shield while the VPN is switched on: green when connected, red when not. Opens Settings > VPN.
+class _VpnSign extends StatelessWidget {
+  const _VpnSign({required this.state});
+  final AppState state;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal, vpn = VpnService.instance;
+    return ListenableBuilder(
+      listenable: vpn,
+      builder: (context, _) {
+        if (!vpn.enabled) return const SizedBox();
+        final (icon, color, text) = switch (vpn.status) {
+          VpnStatus.connected => (LucideIcons.shieldCheck, vpnGreen, 'VPN on'),
+          VpnStatus.lost => (LucideIcons.shieldAlert, p.danger, 'VPN down'),
+          _ => (LucideIcons.shield, p.ink2, 'VPN…'),
+        };
+        void open() => SettingsScreen.openVpn(context, state);
+        return Padding(
+          padding: EdgeInsets.only(right: isTv ? 4 : 6),
+          child: isTv
+              ? NavPill(label: text, icon: icon, iconColor: color, active: false, onTap: open)
+              : IconBtn(icon, size: 20, color: color, onTap: open, tooltip: switch (vpn.status) {
+                  VpnStatus.connected => 'VPN connected',
+                  VpnStatus.lost => 'The VPN is not connected',
+                  _ => 'The VPN is connecting…',
+                }),
+        );
+      },
     );
   }
 }

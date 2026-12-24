@@ -13,6 +13,9 @@ import 'wg_config.dart';
 
 enum VpnStatus { off, connecting, connected, lost }
 
+/// Traffic of the current connection: totals in bytes, and bytes per second right now.
+typedef VpnTraffic = ({int received, int sent, double down, double up, DateTime since, DateTime? confirmed});
+
 /// The optional VPN: sends TVflow's own traffic, and nothing else on the device, through a
 /// WireGuard server. The engine (vpn/) is a small program that offers the tunnel to TVflow as a
 /// password-protected proxy on this device.
@@ -36,6 +39,27 @@ class VpnService extends ChangeNotifier {
   String? problem;
   WgConfig? config;
   String name = '';
+
+  /// Renewed every second while connected; null otherwise. Separate, so that only what shows it is redrawn.
+  final traffic = ValueNotifier<VpnTraffic?>(null);
+  final _sinceLast = Stopwatch();
+
+  void _stats(Map e) {
+    int n(String k) => (e[k] as num?)?.toInt() ?? 0;
+    final last = traffic.value, seconds = _sinceLast.elapsedMilliseconds / 1000;
+    _sinceLast
+      ..reset()
+      ..start();
+    double rate(int now, int before) => seconds < 0.1 ? 0 : max(0, now - before) / seconds;
+    traffic.value = (
+      received: n('received'),
+      sent: n('sent'),
+      down: last == null ? 0 : rate(n('received'), last.received),
+      up: last == null ? 0 : rate(n('sent'), last.sent),
+      since: last?.since ?? DateTime.now(),
+      confirmed: n('handshake') == 0 ? null : DateTime.fromMillisecondsSinceEpoch(n('handshake') * 1000),
+    );
+  }
 
   /// Whether this copy of TVflow includes the VPN engine.
   bool get available => _engine != null;
@@ -119,6 +143,7 @@ class VpnService extends ChangeNotifier {
   // ---- engine ---------------------------------------------------------------
 
   void _set(VpnStatus s, [String? why]) {
+    if (s != VpnStatus.connected) traffic.value = null;
     if (status == s && problem == why) return;
     status = s;
     problem = why;
@@ -176,6 +201,8 @@ class VpnService extends ChangeNotifier {
               _set(VpnStatus.lost, 'The connection to the VPN server was lost.');
               _retry(run, const Duration(seconds: 1), problem!);
             }
+          case 'stats':
+            if (status == VpnStatus.connected) _stats(e);
           case 'error':
             problem = e['message'] as String?;
         }
@@ -274,9 +301,32 @@ class VpnService extends ChangeNotifier {
     }
   }
 
+  /// Megabits per second for a download from Cloudflare, over the connection TVflow is using now.
+  /// Stops after [limit], so it uses at most about 50 MB. Only when the user presses the button.
+  Future<double> measureSpeed({Uri? from, Duration limit = const Duration(seconds: 6)}) async {
+    final c = http.Client();
+    try {
+      final r = await c
+          .send(http.Request('GET', from ?? Uri.https('speed.cloudflare.com', '/__down', {'bytes': '50000000'})))
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) throw const SocketException('no answer');
+      final clock = Stopwatch()..start();
+      var bytes = 0;
+      await for (final part in r.stream.timeout(const Duration(seconds: 10))) {
+        bytes += part.length;
+        if (clock.elapsed >= limit) break;
+      }
+      if (bytes == 0) throw const SocketException('no data');
+      return bytes * 8 / max(1, clock.elapsedMicroseconds);
+    } finally {
+      c.close();
+    }
+  }
+
   @override
   void dispose() {
     _kill();
+    traffic.dispose();
     super.dispose();
   }
 }

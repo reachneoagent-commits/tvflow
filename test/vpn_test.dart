@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:tvflow/data/services/secrets.dart';
+import 'package:tvflow/ui/screens/settings/vpn_settings.dart';
 import 'package:tvflow/vpn/vpn_service.dart';
 import 'package:tvflow/vpn/wg_config.dart';
 
@@ -28,6 +29,9 @@ read -r line
 echo "\$line" > "${d.path}/got.json"
 echo '{"event":"ready","port":$port,"connected":false}'
 echo '{"event":"status","connected":$connected}'
+echo '{"event":"stats","connected":true,"received":1000,"sent":500,"handshake":1700000000}'
+sleep 0.5
+echo '{"event":"stats","connected":true,"received":1001000,"sent":500,"handshake":1700000000}'
 while [ ! -f "${d.path}/drop" ]; do read -r -t 1 x; [ \$? -eq 1 ] && exit 0; done
 rm "${d.path}/drop"
 echo '{"event":"status","connected":false}'
@@ -50,12 +54,50 @@ void main() {
     expect((e['peers'] as List).single['endpoint'], '[2001:db8::1]:51820');
   });
 
+  test('the Mac app may show the file window', () {
+    for (final f in ['Release', 'DebugProfile']) {
+      expect(File('macos/Runner/$f.entitlements').readAsStringSync(),
+          contains(RegExp(r'files\.user-selected\.read-write</key>\s*<true/>')), reason: f);
+    }
+  });
+
+  test('reads files as other programs save them', () async {
+    final dir = await Directory.systemTemp.createTemp('tvflow-wg');
+    final f = File('${dir.path}/a.conf');
+    final units = conf().codeUnits;
+    for (final bytes in [
+      utf8.encode('\uFEFF${conf()}'),
+      [0xFF, 0xFE, for (final u in units) ...[u & 255, u >> 8]],
+      [0xFE, 0xFF, for (final u in units) ...[u >> 8, u & 255]],
+      [0x23, 0xE9, 0x0A, ...units],
+    ]) {
+      await f.writeAsBytes(bytes);
+      expect(WgConfig.parse(await WgConfig.read(f)).server, '192.0.2.9');
+    }
+    await f.writeAsBytes(List.filled(70000, 65));
+    await expectLater(WgConfig.read(f), says('not a WireGuard file'));
+    await dir.delete(recursive: true);
+  });
+
   test('says what is wrong with a file', () {
     expect(() => WgConfig.parse('#EXTM3U'), says('not a WireGuard file'));
     expect(() => WgConfig.parse(conf(key: 'abc')), says('private key'));
     expect(() => WgConfig.parse(conf(endpoint: 'vpn.example.com')), says('Endpoint'));
     expect(() => WgConfig.parse(conf(allowed: '192.168.1.0/24')), says('full tunnel'));
     expect(() => WgConfig.parse(conf(extra: 'Jc = 4')), says('AmneziaWG'));
+  });
+
+  test('numbers read well', () {
+    expect(dataSize(999), '999 B');
+    expect(dataSize(12200000), '12 MB');
+    expect(dataSize(1500000000), '1.5 GB');
+    expect(mbps(125000), '1.0 Mbps');
+    expect(duration(const Duration(seconds: 58)), '0:58');
+    expect(duration(const Duration(hours: 2, minutes: 3, seconds: 4)), '2:03:04');
+    expect(ago(const Duration(seconds: 11)), '11 seconds ago');
+    expect(ago(const Duration(seconds: 125)), '2 min ago');
+    expect(countryName('CA'), 'Canada');
+    expect(countryName('XX'), 'XX');
   });
 
   test('home network addresses are reached directly, all others are not', () {
@@ -115,6 +157,43 @@ void main() {
       await vpn.setEnabled(false);
       expect(saved, isFalse);
       expect(vpn.findProxy(Uri.parse('https://example.com')), 'DIRECT');
+    });
+
+    test('shows the traffic while connected, and only then', () async {
+      await init(await fakeEngine(dir));
+      await vpn.setConfig(conf());
+      expect(vpn.traffic.value, isNull);
+      await vpn.setEnabled(true);
+      for (var i = 0; i < 100 && (vpn.traffic.value?.received ?? 0) < 1001000; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final t = vpn.traffic.value!;
+      expect(t.received, 1001000);
+      expect(t.sent, 500);
+      expect(t.down, inInclusiveRange(1e6, 2.1e6), reason: '1 MB in about half a second');
+      expect(t.up, 0);
+      expect(t.confirmed, DateTime.fromMillisecondsSinceEpoch(1700000000000));
+      await vpn.setEnabled(false);
+      expect(vpn.traffic.value, isNull);
+    });
+
+    test('measures the speed, and stops in time', () async {
+      final web = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      web.listen((r) async {
+        try {
+          for (var i = 0; i < 100; i++) {
+            r.response.add(List.filled(12500, 0));
+            await r.response.flush();
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+          await r.response.close();
+        } catch (_) {}
+      });
+      final clock = Stopwatch()..start();
+      final m = await vpn.measureSpeed(from: Uri.parse('http://127.0.0.1:${web.port}/'), limit: const Duration(seconds: 1));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 3)));
+      expect(m, inInclusiveRange(1.0, 2.6), reason: '0.1 megabit every 50 ms or a little more');
+      await web.close(force: true);
     });
 
     test('a dropped or missing VPN never lets a request out', () async {
