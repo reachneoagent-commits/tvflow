@@ -12,8 +12,9 @@ signer() { "$BT/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 cert
 read -r id code name <<< "$(info "$1")"
 [ "$(signer "$1")" = "$KEY" ] || { echo "STOP: not signed with the TVflow release key. Installed copies could not update."; exit 1; }
 [ "$id" = com.tvflow.app ] || { echo "STOP: unexpected app id $id"; exit 1; }
+files=$(unzip -l "$1") # not piped: grep -q ends early, which pipefail counts as a failure
 for abi in arm64-v8a armeabi-v7a x86_64; do
-  unzip -l "$1" | grep -q "lib/$abi/libtvflowvpn.so" || { echo "STOP: no VPN engine for $abi. Run tool/build_vpn.sh android."; exit 1; }
+  grep -q "lib/$abi/libtvflowvpn.so" <<< "$files" || { echo "STOP: no VPN engine for $abi. Run tool/build_vpn.sh android."; exit 1; }
 done
 if [ $# -gt 1 ]; then
   read -r _ old oldname <<< "$(info "$2")"
