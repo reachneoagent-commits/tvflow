@@ -19,8 +19,9 @@ import '../../account_info.dart';
 import '../category_manager.dart';
 import '../region_picker.dart';
 import 'sync_settings.dart';
+import 'vpn_settings.dart';
 
-enum _Section { sources, appearance, sync, customization, content, player, subtitles, metadata, about }
+enum _Section { sources, appearance, sync, customization, content, player, vpn, subtitles, metadata, about }
 
 extension on _Section {
   (String, IconData) get meta => switch (this) {
@@ -30,6 +31,7 @@ extension on _Section {
         _Section.customization => ('Customization', LucideIcons.slidersHorizontal),
         _Section.content => ('Content', LucideIcons.library),
         _Section.player => ('Video player', LucideIcons.monitorPlay),
+        _Section.vpn => ('VPN', LucideIcons.shield),
         _Section.subtitles => ('Subtitles', LucideIcons.subtitles),
         _Section.metadata => ('Metadata & skipping', LucideIcons.fastForward),
         _Section.about => ('About', LucideIcons.info),
@@ -111,6 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _Section.customization => const _CustomizationPane(),
         _Section.content => const _ContentPane(),
         _Section.player => const _PlayerPane(),
+        _Section.vpn => const VpnSettingsPane(),
         _Section.subtitles => const _SubtitlesPane(),
         _Section.metadata => const _MetadataPane(),
         _Section.about => const _AboutPane(),

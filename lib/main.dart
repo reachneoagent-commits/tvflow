@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'ui/player/mini_player.dart';
 import 'package:flutter/material.dart';
@@ -14,10 +15,15 @@ import 'core/platform.dart';
 import 'app/shell.dart';
 import 'state/app_state.dart';
 import 'ui/theme.dart';
+import 'vpn/vpn_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  HttpOverrides.global = VpnHttpOverrides();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const ['TVflow VPN'], await rootBundle.loadString('assets/licenses/vpn.txt'));
+  });
   await detectDevice();
   // A remote has no pointer: always show the focus ring.
   if (isTv) {
@@ -39,6 +45,8 @@ Future<void> main() async {
       () async {
         await windowManager.show();
         await windowManager.focus();
+        // Development: a covered window stops drawing, which breaks screenshots.
+        if (kDebugMode && Platform.environment['TVFLOW_ON_TOP'] == '1') await windowManager.setAlwaysOnTop(true);
       },
     );
   }

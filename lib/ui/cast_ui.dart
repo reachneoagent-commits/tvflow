@@ -9,6 +9,7 @@ import '../cast/cast_service.dart';
 import '../core/platform.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import '../vpn/vpn_service.dart';
 
 /// Header / player button: opens the device list. Lit up while casting.
 class CastButton extends StatelessWidget {
@@ -91,6 +92,11 @@ class _CastDialog extends StatelessWidget {
             style: TextStyle(color: p.ink2, fontSize: 13.5, height: 1.4))
       else
         Text('Make sure this device is on the same Wi-Fi as your TV.', style: TextStyle(color: p.ink2, fontSize: 13.5)),
+      if (VpnService.instance.enabled) ...[
+        const SizedBox(height: 10),
+        Text('The VPN does not cover casting: the TV loads the stream itself, over your normal connection.',
+            style: TextStyle(color: p.accent, fontSize: 13.5, height: 1.4)),
+      ],
       if (cast.error != null) ...[
         const SizedBox(height: 10),
         Text(cast.error!, style: TextStyle(color: p.danger, fontSize: 13.5, height: 1.4)),

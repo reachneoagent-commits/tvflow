@@ -1,0 +1,161 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:tvflow/data/services/secrets.dart';
+import 'package:tvflow/vpn/vpn_service.dart';
+import 'package:tvflow/vpn/wg_config.dart';
+
+final _k = base64.encode(List.filled(32, 7));
+String conf({String extra = '', String allowed = '0.0.0.0/0, ::/0', String endpoint = '192.0.2.9:51820', String? key}) => '''
+[Interface]
+PrivateKey = ${key ?? _k}
+Address = 10.2.0.2/32, fd00::2/128
+DNS = 10.2.0.1, lan
+$extra
+[Peer] # home
+PublicKey = $_k
+AllowedIPs = $allowed
+Endpoint = $endpoint
+''';
+
+/// Stands in for the engine: reports connected, or not, and stops when told to.
+Future<String> fakeEngine(Directory d, {bool connected = true, int port = 45678}) async {
+  final f = File('${d.path}/engine.sh');
+  await f.writeAsString('''#!/bin/bash
+read -r line
+echo "\$line" > "${d.path}/got.json"
+echo '{"event":"ready","port":$port,"connected":false}'
+echo '{"event":"status","connected":$connected}'
+while [ ! -f "${d.path}/drop" ]; do read -r -t 1 x; [ \$? -eq 1 ] && exit 0; done
+rm "${d.path}/drop"
+echo '{"event":"status","connected":false}'
+sleep 30
+''');
+  await Process.run('chmod', ['+x', f.path]);
+  return f.path;
+}
+
+Matcher says(String part) => throwsA(isA<WgError>().having((e) => e.message, 'message', contains(part)));
+
+void main() {
+  test('reads a standard WireGuard file', () async {
+    final c = WgConfig.parse('\uFEFF${conf(extra: 'MTU = 1380\nPostUp = echo hi', endpoint: 'vpn.example.com:51820')}'.replaceAll('\n', '\r\n'));
+    expect(c.server, 'vpn.example.com');
+    expect(c.addresses, ['10.2.0.2', 'fd00::2']);
+    expect(c.dns, ['10.2.0.1'], reason: 'search domains are left out');
+    final e = await c.toEngine(port: 0, token: 't', resolve: (h) async => '2001:db8::1');
+    expect(e['mtu'], 1380);
+    expect((e['peers'] as List).single['endpoint'], '[2001:db8::1]:51820');
+  });
+
+  test('says what is wrong with a file', () {
+    expect(() => WgConfig.parse('#EXTM3U'), says('not a WireGuard file'));
+    expect(() => WgConfig.parse(conf(key: 'abc')), says('private key'));
+    expect(() => WgConfig.parse(conf(endpoint: 'vpn.example.com')), says('Endpoint'));
+    expect(() => WgConfig.parse(conf(allowed: '192.168.1.0/24')), says('full tunnel'));
+    expect(() => WgConfig.parse(conf(extra: 'Jc = 4')), says('AmneziaWG'));
+  });
+
+  test('home network addresses are reached directly, all others are not', () {
+    for (final h in ['192.168.1.5', '10.0.0.1', '172.20.1.1', '127.0.0.1', 'nas.local', 'localhost', 'fe80::1', 'fd12::1']) {
+      expect(VpnService.isLocal(h), isTrue, reason: h);
+    }
+    for (final h in ['example.com', '8.8.8.8', '172.32.0.1', '192.169.1.1', '2606:4700::1']) {
+      expect(VpnService.isLocal(h), isFalse, reason: h);
+    }
+  });
+
+  group('service', () {
+    late Directory dir;
+    late SecretsStore secrets;
+    late VpnService vpn;
+    bool? saved;
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('tvflow-vpn');
+      secrets = SecretsStore(File('${dir.path}/secrets.json'));
+      vpn = VpnService.instance = VpnService.forTest();
+      saved = null;
+    });
+    tearDown(() async {
+      vpn.dispose();
+      await dir.delete(recursive: true);
+    });
+    Future<void> init(String? engine, {bool on = false}) =>
+        vpn.init(secrets, on: on, remember: (v) async => saved = v, engine: engine);
+    Future<void> until(VpnStatus s) async {
+      for (var i = 0; i < 100 && vpn.status != s; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(vpn.status, s);
+    }
+
+    test('off: nothing changes', () async {
+      await init(await fakeEngine(dir));
+      await vpn.setConfig(conf(), name: 'home.conf');
+      expect(vpn.name, 'home');
+      expect(vpn.enabled, isFalse);
+      expect(vpn.findProxy(Uri.parse('http://example.com')), 'DIRECT');
+      expect(vpn.playerProxy('http://example.com/1.ts'), '');
+      expect(vpn.playerProxy('rtsp://example.com/1'), '');
+    });
+
+    test('on: web requests and streams go through it, and the setting is kept', () async {
+      await init(await fakeEngine(dir));
+      await vpn.setConfig(conf());
+      await vpn.setEnabled(true);
+      await until(VpnStatus.connected);
+      expect(saved, isTrue);
+      expect(vpn.findProxy(Uri.parse('https://example.com')), matches(r'^PROXY tvflow:\w{32}@127\.0\.0\.1:45678$'));
+      expect(vpn.findProxy(Uri.parse('http://192.168.1.9:8009')), 'DIRECT');
+      expect(vpn.playerProxy('http://example.com/1.ts'), matches(r'^http://tvflow:\w{32}@127\.0\.0\.1:45678$'));
+      expect(vpn.playerProxy('/films/a.mp4'), '');
+      expect(() => vpn.playerProxy('rtsp://example.com/1'), says('cannot go through the VPN'));
+      await vpn.setEnabled(false);
+      expect(saved, isFalse);
+      expect(vpn.findProxy(Uri.parse('https://example.com')), 'DIRECT');
+    });
+
+    test('a dropped or missing VPN never lets a request out', () async {
+      var reached = 0;
+      final web = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      web.listen((r) {
+        reached++;
+        r.response.close();
+      });
+      await init(null, on: true); // Switched on, but there is no engine to run.
+      expect(vpn.status, VpnStatus.lost);
+      expect(vpn.streamProblem, isNotNull);
+      await HttpOverrides.runWithHttpOverrides(() async {
+        // The proxy is asked for every name that is not local, whatever it points to.
+        final c = http.Client();
+        await expectLater(c.get(Uri.parse('http://example.com:${web.port}/')), throwsA(anything));
+        await c.get(Uri.parse('http://127.0.0.1:${web.port}/'));
+        c.close();
+      }, VpnHttpOverrides());
+      expect(reached, 1);
+      await web.close(force: true);
+
+      await init(await fakeEngine(dir));
+      await vpn.setConfig(conf());
+      await vpn.setEnabled(true);
+      await until(VpnStatus.connected);
+      File('${dir.path}/drop').createSync();
+      await until(VpnStatus.lost);
+      expect(vpn.findProxy(Uri.parse('https://example.com')), startsWith('PROXY'));
+      expect(vpn.streamProblem, contains('VPN is not connected'));
+      await until(VpnStatus.connected); // It tries again by itself.
+    });
+
+    test('a bad file does not replace a working one', () async {
+      await init(await fakeEngine(dir));
+      await vpn.setConfig(conf(), name: 'good.conf');
+      await expectLater(vpn.setConfig('nonsense', name: 'bad.conf'), says('not a WireGuard file'));
+      expect(vpn.name, 'good');
+      expect(secrets.get(SecretsStore.vpnConfig), contains('192.0.2.9'));
+      await vpn.removeConfig();
+      expect(File('${dir.path}/secrets.json').readAsStringSync(), isNot(contains('192.0.2.9')));
+    });
+  }, skip: Platform.isWindows);
+}

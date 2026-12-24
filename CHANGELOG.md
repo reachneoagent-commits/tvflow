@@ -1,5 +1,20 @@
 # Changelog
 
+## TVflow 1.4.0
+
+### Added: optional VPN (Mac, Windows, Android, Android TV, Fire TV)
+- Settings > VPN: add a WireGuard file from your VPN provider or router, and switch the VPN on or off whenever you like. It is off until you do.
+- Only TVflow uses it. Other apps, and other VPNs on the device, are left alone, and it needs no administrator password or Android permission.
+- On a TV, send the file from your phone, as with playlists.
+- If the VPN drops, loading stops and TVflow says so. It never goes back to the normal connection by itself.
+- "Check my address" shows the address and country websites see.
+- The file stays on the device and is not synced.
+- Not covered: casting (the TV loads the stream itself), and streams that are not http or https, which are refused while the VPN is on.
+
+### Fixed
+- Android TV, Fire TV: the update message also appears when the TV wakes up with TVflow already open, not only after a fresh start.
+- When a stream fails, the message is no longer covered by the play buttons, and the remote starts on Retry. Up and Down still change channel.
+
 ## TVflow 1.3.0
 
 **Android, Android TV and Fire TV:** this version is signed with a new key, so it cannot install over 1.2.0 or older. Uninstall TVflow once, install 1.3.0 and add your playlist again. Later updates install over it as usual.

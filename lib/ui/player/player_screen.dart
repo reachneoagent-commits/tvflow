@@ -25,6 +25,7 @@ import 'play_request.dart';
 import 'player_session.dart';
 import 'player_panels.dart';
 import 'subtitle_search.dart';
+import '../../vpn/vpn_service.dart';
 
 enum _Aspect { fit, fill, stretch, r16x9, r4x3 }
 
@@ -193,6 +194,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Remote: play/pause and the skip button, so the first OK always does something sensible.
   final _ppNode = FocusNode(debugLabel: 'play-pause');
   final _skipNode = FocusNode(debugLabel: 'skip');
+  final _retryNode = FocusNode(debugLabel: 'retry');
+  bool _errorShown = false;
+
+  /// Remote: the error message takes the highlight, on Retry, and hands it back when it goes.
+  void _focusError() {
+    if (!isTv || _errorShown == (error != null)) return;
+    _errorShown = error != null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) (error != null ? _retryNode : focus).requestFocus();
+    });
+  }
   bool _tvStartFocused = false;
 
   /// Shows the controls and focuses Skip (when offered) or play/pause.
@@ -240,6 +252,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (CastService.instance.onStarting == _letGo) CastService.instance.onStarting = null;
     _ppNode.dispose();
     _skipNode.dispose();
+    _retryNode.dispose();
     _saveProgress(final_: true);
     for (final s in _subs) {
       s.cancel();
@@ -326,6 +339,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       final ua = state.userAgent;
       await tunePlayer(player, live: req.kind == PlayKind.live, userAgent: ua);
+      await VpnService.instance.routePlayer(player, url);
       await player.setVolume(volume);
       final start = !isRetry || !req.isVod
           ? req.start
@@ -388,7 +402,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (position - _retryAt > const Duration(seconds: 20)) _retries = 0;
     // A stream that never started is probably dead: say so after a few seconds.
     if (_retries >= (_played ? reconnectDelays.length : 3)) {
-      setState(() => error = e.isEmpty ? 'The stream could not be played.' : e);
+      setState(() => error = VpnService.instance.streamProblem ?? (e.isEmpty ? 'The stream could not be played.' : e));
       return;
     }
     if (req.isVod && position > Duration.zero) _retryAt = position;
@@ -800,6 +814,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _seekBy(k == LogicalKeyboardKey.arrowLeft ? -step : step);
       return KeyEventResult.handled;
     }
+    // A dead channel: Up and Down still change channel.
+    if (isTv &&
+        error != null &&
+        req.kind == PlayKind.live &&
+        (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown)) {
+      _zap(k == LogicalKeyboardKey.arrowUp ? -1 : 1);
+      return KeyEventResult.handled;
+    }
     // A control button has focus (remote): arrows move between buttons, OK presses one.
     if (isTv && !focus.hasPrimaryFocus && !isBack)
       return KeyEventResult.ignored;
@@ -1080,6 +1102,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _focusError();
     final (fit, ratio) = switch (aspect) {
       _Aspect.fit => (BoxFit.contain, null),
       _Aspect.fill => (BoxFit.cover, null),
@@ -1168,9 +1191,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             const CircularProgressIndicator(color: Colors.white),
                             if (_reconnecting) ...[
                               const SizedBox(height: 14),
-                              const Text(
-                                'Reconnecting…',
-                                style: TextStyle(color: Colors.white, fontSize: 16, shadows: [Shadow(blurRadius: 6)]),
+                              Text(
+                                VpnService.instance.streamProblem == null ? 'Reconnecting…' : 'Waiting for the VPN…',
+                                style: const TextStyle(color: Colors.white, fontSize: 16, shadows: [Shadow(blurRadius: 6)]),
                               ),
                             ],
                           ],
@@ -1267,6 +1290,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 const SizedBox(width: 10),
                 PrimaryButton(
                   label: 'Retry',
+                  focusNode: _retryNode,
                   icon: LucideIcons.rotateCcw,
                   onPressed: () {
                     _retries = 0;
@@ -1607,8 +1631,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
         ),
-        // Centre: transport.
-        Center(
+        // Centre: transport. The error message takes its place.
+        if (error == null) Center(
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

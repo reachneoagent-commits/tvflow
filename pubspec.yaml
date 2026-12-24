@@ -1,7 +1,7 @@
 name: tvflow
 description: "TVflow: a local-first IPTV player for Mac, Windows, Android TV, Fire TV and Roku."
 publish_to: 'none'
-version: 1.3.0+7
+version: 1.4.0+8
 
 environment:
   sdk: ^3.13.0
@@ -51,6 +51,7 @@ flutter:
         - asset: assets/fonts/RobotoCondensed.ttf
   assets:
     - assets/brand/logo.png
+    - assets/licenses/vpn.txt
 
 dependency_overrides:
   # 6.3.35 needs the Android build's built-in Kotlin, which this project has switched off.

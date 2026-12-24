@@ -21,6 +21,7 @@ import '../ui/screens/settings/settings_screen.dart';
 import '../ui/theme.dart';
 import '../ui/update_dialog.dart';
 import '../ui/widgets.dart';
+import '../vpn/vpn_service.dart';
 
 /// Height of the top bar. The window's traffic lights sit at its left end.
 const double kTopBarHeight = 56;
@@ -46,17 +47,57 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    VpnService.instance.addListener(_vpnChanged);
     // One quiet check a few seconds after launch; tells the user only when a newer version exists.
-    Future.delayed(const Duration(seconds: 6), () async {
-      final u = await UpdateChecker.check();
-      if (!mounted || u == null || !u.newer) return;
-      // Never interrupt playback or another pop-up.
-      if (u.canSelfUpdate && (ModalRoute.of(context)?.isCurrent ?? false)) {
-        showUpdateDialog(context, u);
-      } else {
-        toast(context, 'TVflow ${u.latest} is available. See Settings > About to ${u.canSelfUpdate ? 'install' : 'download'} it.');
+    Future.delayed(const Duration(seconds: 6), _checkForUpdate);
+    // A TV that is switched off and on again usually brings TVflow back without starting it afresh.
+    _lifecycle = AppLifecycleListener(onResume: () {
+      final last = _checked;
+      if (last == null || DateTime.now().difference(last) > const Duration(hours: 6)) {
+        Future.delayed(const Duration(seconds: 6), _checkForUpdate);
       }
     });
+  }
+
+  late final AppLifecycleListener _lifecycle;
+  DateTime? _checked;
+
+  Future<void> _checkForUpdate([int tries = 3]) async {
+    final last = _checked;
+    if (!mounted || (last != null && DateTime.now().difference(last) < const Duration(minutes: 5))) return;
+    final u = await UpdateChecker.check();
+    if (!mounted) return;
+    if (u == null) {
+      // Wi-Fi is often not ready yet when a TV has just been switched on.
+      if (tries > 1) Future.delayed(const Duration(minutes: 1), () => _checkForUpdate(tries - 1));
+      return;
+    }
+    _checked = DateTime.now();
+    if (!u.newer) return;
+    // Never interrupt playback or another pop-up.
+    if (u.canSelfUpdate && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      showUpdateDialog(context, u);
+    } else {
+      toast(context, 'TVflow ${u.latest} is available. See Settings > About to ${u.canSelfUpdate ? 'install' : 'download'} it.');
+    }
+  }
+
+  VpnStatus _vpn = VpnService.instance.status;
+
+  /// Says so when the VPN drops, and when it is back.
+  void _vpnChanged() {
+    final was = _vpn;
+    _vpn = VpnService.instance.status;
+    if (!mounted || was == _vpn) return;
+    if (_vpn == VpnStatus.lost) toast(context, 'The VPN is not connected. Nothing loads until it is back, or you switch it off in Settings > VPN.', error: true);
+    if (was == VpnStatus.lost && _vpn == VpnStatus.connected) toast(context, 'The VPN is connected again.');
+  }
+
+  @override
+  void dispose() {
+    VpnService.instance.removeListener(_vpnChanged);
+    _lifecycle.dispose();
+    super.dispose();
   }
 
   /// Remote Back: first from the page to the menu bar, then to Home, and only then out of the app.

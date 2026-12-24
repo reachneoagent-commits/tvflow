@@ -78,3 +78,7 @@ app.*.map.json
 
 # Brand sources are kept outside the repo
 /brand/
+
+# The built VPN engine (tool/build_vpn.sh)
+/macos/vpn/
+/android/app/src/main/jniLibs/

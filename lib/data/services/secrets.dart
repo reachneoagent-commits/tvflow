@@ -18,6 +18,8 @@ class SecretsStore {
   static const osPassword = 'opensubtitles_password';
   static const tmdbKey = 'tmdb_api_key';
   static const syncPassphrase = 'sync_passphrase';
+  static const vpnConfig = 'vpn_config';
+  static const vpnName = 'vpn_name';
 
   static const _env = {
     osApiKey: 'OPENSUBTITLES_API_KEY',

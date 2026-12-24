@@ -10,6 +10,7 @@ import '../../data/sources/models.dart';
 import '../../state/app_state.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../../vpn/vpn_service.dart';
 
 /// Live TV "Preview": the selected channel playing in a small window, with its
 /// programme guide underneath. Click the picture to watch full screen.
@@ -102,6 +103,7 @@ class LivePreviewPaneState extends State<LivePreviewPane> {
         await native.setProperty('network-timeout', '15');
         await native.setProperty('cache-secs', '10');
       }
+      await VpnService.instance.routePlayer(player, url);
       await player.open(Media(url, httpHeaders: {'User-Agent': state.userAgent}));
       await player.setVolume(muted ? 0 : 100);
     } catch (_) {
