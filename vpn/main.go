@@ -17,10 +17,13 @@ import (
 )
 
 type event struct {
-	Event     string `json:"event"` // ready | status | error
+	Event     string `json:"event"` // ready | status | stats | error
 	Port      int    `json:"port,omitempty"`
 	Connected bool   `json:"connected"`
 	Message   string `json:"message,omitempty"`
+	Received  int64  `json:"received,omitempty"`
+	Sent      int64  `json:"sent,omitempty"`
+	Handshake int64  `json:"handshake,omitempty"`
 }
 
 var outLock sync.Mutex
@@ -56,11 +59,15 @@ func main() {
 	emit(event{Event: "ready", Port: p.Port()})
 	go func() {
 		was := false
-		for first := true; ; first = false {
+		for i := 0; ; i++ {
 			now := t.Connected()
-			if first || now != was {
+			if i == 0 || now != was {
 				emit(event{Event: "status", Connected: now})
 				was = now
+			}
+			if now && i%2 == 0 { // once a second
+				s := t.stats
+				emit(event{Event: "stats", Connected: true, Received: s.Received, Sent: s.Sent, Handshake: s.Handshake})
 			}
 			time.Sleep(500 * time.Millisecond)
 		}

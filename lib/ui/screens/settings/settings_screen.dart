@@ -41,12 +41,45 @@ extension on _Section {
 /// The Menu tab: settings list on the left, the selected pane on the right.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  static final _wanted = ValueNotifier<_Section?>(null);
+
+  /// Opens Settings > VPN from anywhere in the shell.
+  static void openVpn(BuildContext context, AppState state) {
+    if (MediaQuery.sizeOf(context).width < 720) {
+      Navigator.of(context).push(fadeRoute(_SectionPage(section: _Section.vpn, pane: const VpnSettingsPane())));
+      return;
+    }
+    _wanted.value = _Section.vpn;
+    state.go(MainTab.menu);
+  }
+
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  _Section section = _Section.sources;
+  late _Section section = SettingsScreen._wanted.value ?? _Section.sources;
+
+  @override
+  void initState() {
+    super.initState();
+    SettingsScreen._wanted.addListener(_go);
+    WidgetsBinding.instance.addPostFrameCallback((_) => SettingsScreen._wanted.value = null);
+  }
+
+  void _go() {
+    final s = SettingsScreen._wanted.value;
+    if (s == null) return;
+    setState(() => section = s);
+    WidgetsBinding.instance.addPostFrameCallback((_) => SettingsScreen._wanted.value = null);
+  }
+
+  @override
+  void dispose() {
+    SettingsScreen._wanted.removeListener(_go);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

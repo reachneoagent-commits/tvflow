@@ -10,11 +10,12 @@ import 'theme.dart';
 
 /// Rounded "pill" text button (segmented-style navigation).
 class NavPill extends StatelessWidget {
-  const NavPill({super.key, required this.label, required this.active, required this.onTap, this.icon});
+  const NavPill({super.key, required this.label, required this.active, required this.onTap, this.icon, this.iconColor});
   final String label;
   final bool active;
   final VoidCallback onTap;
   final IconData? icon;
+  final Color? iconColor;
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +29,7 @@ class NavPill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(color: active ? p.pill : Colors.transparent, borderRadius: BorderRadius.circular(40)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 7)],
+          if (icon != null) ...[Icon(icon, size: 16, color: iconColor ?? fg), const SizedBox(width: 7)],
           Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: fg)),
         ]),
       ),

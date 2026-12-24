@@ -134,6 +134,9 @@ func TestNoticesADeadServer(t *testing.T) {
 	if _, err := client(p, token).Get("http://provider.test/"); err != nil || !tun.Connected() {
 		t.Fatal("should be connected", err)
 	}
+	if s := tun.stats; s.Received == 0 || s.Sent == 0 || time.Since(time.Unix(s.Handshake, 0)) > time.Minute {
+		t.Fatalf("no totals: %+v", s)
+	}
 	s.Close()
 	go func() {
 		for i := 0; i < 3; i++ {

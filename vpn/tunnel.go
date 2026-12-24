@@ -44,6 +44,14 @@ type Tunnel struct {
 	// For Connected: the traffic when the server was last heard, and when that was.
 	rx, tx int64
 	heard  time.Time
+
+	stats Stats
+}
+
+// Stats are the totals since the tunnel was opened, as of the last call to Connected.
+type Stats struct {
+	Received, Sent int64
+	Handshake      int64 // when the server last confirmed the connection, in Unix seconds
 }
 
 func hexKey(name, s string) (string, error) {
@@ -168,6 +176,7 @@ func (t *Tunnel) Connected() bool {
 			tx += n
 		}
 	}
+	t.stats = Stats{Received: rx, Sent: tx, Handshake: last}
 	if rx != t.rx || t.heard.IsZero() {
 		t.rx, t.tx, t.heard = rx, tx, time.Now()
 	}

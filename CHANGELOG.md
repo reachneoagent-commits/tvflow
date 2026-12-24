@@ -1,6 +1,11 @@
 # Changelog
 
-## TVflow 1.4.3
+## TVflow 1.5.0
+
+### New
+- Settings > VPN shows the connection while it is on: your address and country, download and upload right now, data received and sent, how long it has been connected, the server, and when the server last confirmed the connection.
+- "Test download speed" in Settings > VPN, with the VPN on or off, and what the result is good for.
+- A shield in the top bar while the VPN is on: green when connected, red when not. It opens Settings > VPN.
 
 ### Fixed
 - Mac: "Choose a file" works in Settings > VPN. The app lacked a permission, so the file window never opened. The same fault stopped choosing a playlist file, a subtitle file and the sync folder.
