@@ -1160,7 +1160,7 @@ class _VersionRowState extends State<_VersionRow> {
           ? 'Could not check for updates. Select to try again.'
           : !u.newer
               ? 'You have the latest version. Select to check again.'
-              : 'Update available: ${u.latest}. Select to ${u.canSelfUpdate ? 'install' : 'download'} it.';
+              : 'Update available: ${u.latest}. Select to ${u.inApp ? 'install' : 'download'} it.';
     });
   }
 
@@ -1169,7 +1169,7 @@ class _VersionRowState extends State<_VersionRow> {
         title: 'Version $version',
         subtitle: note,
         onTap: () {
-          if (info?.canSelfUpdate ?? false) {
+          if (info?.inApp ?? false) {
             showUpdateDialog(context, info!);
           } else if (newer) {
             launchUrl(Uri.parse(releasesPage));
